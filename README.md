@@ -8,10 +8,6 @@ for destructive commands, long-term memory, web and browser tools, a settings
 panel, themes, and model-specific tuning. Every feature is a module you can
 turn off.
 
-Ceulen itself is a bundle for the Pi agent. DSH has a different plugin API, so
-this is an independent port: logic that does not depend on the UI is vendored
-from Ceulen (MIT), and each feature gets a thin DSH adapter.
-
 ## What's new
 
 [All versions](#changelog) · [release pages](https://github.com/VietDo1804/Ceulen-DSH/releases)
@@ -68,7 +64,7 @@ audit of an explainer on the first run.
 | Get a second opinion on finished work | `/advisor` |
 | Stop an agent from deleting work you did not ask it to delete | `/classifier` and rule guards |
 | Run many tool calls in one step and keep the noise out of the context | the `codemode` tool |
-| Read, capture and click through web pages | `web_extract`, `web_screenshot`, `web_interact` |
+| Read, capture and click through web pages, your own dev server included | [`web_extract`, `web_screenshot`, `web_interact`](#web-tools) |
 | Get a good-looking page or explainer from a cheap model | [`ux_kit` and `ux_audit`](#pages-and-explainers-ux_kit) |
 | Keep project knowledge between sessions | [Munin long-term memory](#long-term-memory-munin) and the `munin_*` tools |
 | Change settings without editing JSON | `/ceulen-config` |
@@ -83,6 +79,11 @@ audit of an explainer on the first run.
 Optional backends, each needed only for its own feature: `gh`, `sg`/`ast-grep`,
 `rtk`, Serena, Chrome or Chromium, a Munin server, a Brave Search key, an
 OpenAI-compatible router, A2A peers.
+
+The web and browser tools are the ones most people want on day one. Reading
+pages needs nothing; `web_screenshot`, `web_pdf`, `web_interact` and the
+browser half of `ux_audit` need Chrome or Chromium on the machine; search needs
+a Brave key. [Web tools](#web-tools) lists what each tool does and needs.
 
 ceulen-dsh ships no API key and no subscription. You add your own model
 provider with `/provider`.
@@ -494,8 +495,8 @@ Every area below is a module. `/ceulen modules` lists them, and
 |---|---|
 | Codemode | `codemode`: one JavaScript program calls every visible tool, and only its result reaches the model |
 | Repair | `apply_patch`, `read_slice` |
-| Web | `web_extract`, `web_map`, `web_status`, a Brave search provider and a fetch fallback; native `web_search` and `web_fetch` remain |
-| Browser capture | `web_screenshot`, `web_pdf`, `web_interact` through local headless Chrome |
+| Web | `web_extract`, `web_map`, `web_status`, a Brave search provider and a fetch fallback; native `web_search` and `web_fetch` remain. [Guide](#web-tools) |
+| Browser capture | `web_screenshot`, `web_pdf`, `web_interact` through local headless Chrome or Chromium: public sites, `localhost` and LAN dev servers, and pages in the session's folder |
 | Structural search | `ast_grep`, `ast_edit` when the `sg` binary is installed |
 | Semantic find | `jfind`: describe a behaviour, and the model judges candidate files and passages |
 | GitHub | read-only `github` tool over the `gh` CLI |
@@ -817,15 +818,68 @@ in the prompt; the other eight are held behind `ceulen_tools` (`tools.cold`).
 - A project-level `.dsh/ceulen.json` is read only when
   `munin.allowProjectConfig` is `true`, so a checkout cannot redirect your key.
 
-### Web search and fetch
+### Web tools
 
-The web module registers two providers for DSH's native web tools:
+The web module gives the agent a reader and a real browser. Reading pages works
+as soon as the bundle is installed; capture needs Chrome on the machine, and
+search needs a key. `/web-status` shows which parts are ready.
 
-- `brave`: `web_search` on the Brave Search API (`BRAVE_API_KEY`, or the key
-  row in `/ceulen-config` → Tools → Web).
+#### What you get
+
+| Tool | What it does |
+|---|---|
+| `web_extract` | Reads a public page and returns its title, status and readable text, with scripts and styles removed. Up to 40,000 characters, and the page's links on request. |
+| `web_map` | Lists the links on a page, same site first, so the agent can find the documentation pages before it reads them. |
+| `web_screenshot` | Captures a page in headless Chrome at any viewport, as a full page or with motion reduced. A model that accepts images sees the capture; otherwise the PNG is saved and its path returned. |
+| `web_pdf` | Renders a page to a PDF file: a report, an invoice, a copy to keep. |
+| `web_interact` | Drives a real page: click, type, press keys, run JavaScript, wait for an element, answer dialogs. It returns what each step read, the console errors, and a screenshot of where the page ended. |
+| `web_chat` | Asks one question of another model: ChatGPT through the sign-in you already have, or any OpenAI-compatible endpoint. |
+| `web_image` | Generates images from a prompt and writes them as PNG files. |
+| `web_search`, `web_fetch` | DSH's own tools, with two more providers behind them: Brave for search, and a fetch that asks DeepSeek for the page as Markdown and falls back to plain HTTP. |
+| `web_status`, `/web-status` | Says which of these are ready on this machine, and for the ones that are not, what is missing. |
+
+Three things to know about them:
+
+- **They work on what you are building.** Capture and interaction open public
+  sites, `localhost` and LAN dev servers, and `file://` pages inside the
+  session's folder. This is how the agent checks its own page after writing it,
+  and `ux_audit` uses the same browser for its six-viewport pass.
+- **They stay inside their lane.** `web_extract`, `web_map` and the fetch
+  fallback refuse addresses that are not public. Capture refuses link-local and
+  reserved addresses and any file outside the session's folder.
+- **A page can be kept open on DeepSeek flash routes.** There `web_interact`
+  takes `session: "name"`: the next call continues on the same page, signed in
+  and scrolled where it was, until `close: true` or ten idle minutes. Those
+  routes also get a `hover` step, `text=Label` selectors and
+  `screenshot: false` for a call that only reads values.
+
+`web_map`, `web_pdf`, `web_chat` and `web_status` are held out of the prompt by
+default to keep it short. The agent finds and calls them through `ceulen_tools`;
+remove them from `tools.cold` to list them again.
+
+#### What each one needs
+
+| For | Install or set |
+|---|---|
+| `web_extract`, `web_map` | Nothing. |
+| `web_screenshot`, `web_pdf`, `web_interact`, and the browser half of `ux_audit` | Chrome or Chromium on the same machine as DSH. It is found on `PATH` as `google-chrome`, `google-chrome-stable`, `chromium` or `chromium-browser` on Linux (WSL included), and in Applications on macOS. Anywhere else, set `CHROME_PATH` to the binary. |
+| `web_search` on Brave | `BRAVE_API_KEY`, or the key row in `/ceulen-config` → Tools → Web. |
+| `web_fetch` as Markdown | `DEEPSEEK_API_KEY`. Without it the plain HTTP path is used. |
+| `web_chat` | A ChatGPT sign-in made with `codex login`, or `WEB_CHAT_API_BASE_URL` and `WEB_CHAT_API_KEY` for an OpenAI-compatible endpoint. |
+| `web_image` | The same ChatGPT sign-in, or `ZAI_API_KEY`, or `WEB_IMAGE_API_BASE_URL` and `WEB_IMAGE_API_KEY`. |
+
+Without Chrome the capture tools answer `No local Chrome/Chromium found —
+install Chrome or set CHROME_PATH`, and `ux_audit` reports its browser pass as
+`INCOMPLETE`, never as passed. Everything else keeps working.
+
+#### Search and fetch providers
+
+The module registers two providers for DSH's native web tools:
+
+- `brave`: `web_search` on the Brave Search API.
 - `deepseek-fetch-fallback`: `web_fetch` asks the DeepSeek Fetch API for the
   page as Markdown and, on any failure, fetches it over plain HTTP with the
-  public-URL guard. Without `DEEPSEEK_API_KEY` only the local path is used.
+  public-URL guard.
 
 They become active when the profile pins them:
 

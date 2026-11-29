@@ -79,8 +79,11 @@ an authenticated model request. Use `/ceulen doctor` to check your installation.
 
 Optional backends stay fail-open — install them only for the features you use:
 `gh` (GitHub tools), `sg`/ast-grep (structural search), `rtk` (command rewriting),
-Serena (MCP), Chrome/Chromium (screenshot/PDF/interact), a Munin server, a Brave
-Search key, an OpenAI-compatible router, A2A peers.
+Serena (MCP), Chrome/Chromium (`web_screenshot`, `web_pdf`, `web_interact` and the
+browser half of `ux_audit`; set `CHROME_PATH` when it is not on `PATH`), a Munin
+server, a Brave Search key (`web_search`), an OpenAI-compatible router, A2A peers.
+`/web-status` shows what the web tools found on the machine; the main README
+lists what each one does and needs.
 
 ## Verify the download
 
