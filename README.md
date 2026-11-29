@@ -12,6 +12,12 @@ turn off.
 
 [All versions](#changelog) · [release pages](https://github.com/VietDo1804/Ceulen-DSH/releases)
 
+### 0.2.17 — 29 Nov 2026
+
+| | |
+|---|---|
+| **Fixed: `/ceulen` lists only the modules that run** | A module you had switched off was still printed under `mounted:` and counted as mounted. It now has its own `disabled:` line, and the count is the number of modules that run. |
+
 ### 0.2.16 — 29 Nov 2026
 
 | | |
@@ -27,14 +33,6 @@ turn off.
 With plain requests and no mention of presets, palettes or audits,
 `deepseek-v4.1-flash` and `gpt-6.2-sol` got the right preset and palette on the
 first `ux_kit` call and ended with both audits passing on six pages.
-
-### 0.2.15 — 28 Nov 2026
-
-| | |
-|---|---|
-| **New: `/ceulen upgrade --apply`** | Updates the bundle from inside the session: it installs the newer version into the profile you are running, then asks for a restart. [Update](#update) |
-| **Fixed: the documented upgrade command** | `dsh plugin --profile tui add ceulen-dsh@latest` stays on the previous version for about a day after a release. The docs and `/ceulen upgrade` now give the exact version, which installs at once. |
-| **Fixed: `/ceulen upgrade` names your profile** | Started as `dsh tui`, it printed `--profile <profile>`. It now reads the short form too. |
 
 ## Contents
 
@@ -106,7 +104,7 @@ DSH has no `tui` template, so the second command installs two things into the
 `dsh plugin`, which runs the package manager inside the profile and mounts
 the bundle there; a plain `npm install ceulen-dsh` only downloads it.
 
-To pin a release, name it: `ceulen-dsh@0.2.16`.
+To pin a release, name it: `ceulen-dsh@0.2.17`.
 
 ### Install a release tarball
 
@@ -116,7 +114,7 @@ then:
 
 ```sh
 npm install -g @deepseek-ai/dsh@0.2.2-rc.5
-dsh plugin --profile tui add @deepseek-harness-tui/dsh-tui@0.20.2 file:/absolute/path/to/ceulen-dsh-0.2.16.tgz
+dsh plugin --profile tui add @deepseek-harness-tui/dsh-tui@0.20.2 file:/absolute/path/to/ceulen-dsh-0.2.17.tgz
 dsh --profile tui
 ```
 
@@ -133,13 +131,13 @@ npm ci --include=dev
 ./release/build.sh
 
 # Install BOTH the TUI app and this bundle into a new profile.
-./release/install.sh --profile tui --with-tui --tarball "$PWD/release/ceulen-dsh-0.2.16.tgz"
+./release/install.sh --profile tui --with-tui --tarball "$PWD/release/ceulen-dsh-0.2.17.tgz"
 dsh --profile tui
 ```
 
 The installer creates the profile under `${DSH_HOME:-$HOME/.dsh}/profiles/tui`
 and does not replace an existing profile's settings. To share the build, send
-`release/ceulen-dsh-0.2.16.tgz`; the other machine needs no clone and no build.
+`release/ceulen-dsh-0.2.17.tgz`; the other machine needs no clone and no build.
 
 ### Develop from a checkout
 
@@ -166,7 +164,7 @@ not hot-reload.
 /ceulen doctor   # compatibility and optional-backend diagnostics
 ```
 
-`/ceulen` shows the release line (`ceulen-dsh 0.2.16 (stable)`), the pinned
+`/ceulen` shows the release line (`ceulen-dsh 0.2.17 (stable)`), the pinned
 Ceulen version, and which modules are mounted. The bundle composes 33 rows.
 
 ### Update
@@ -184,7 +182,7 @@ again to load it; plugin code is not hot-reloaded. Settings and sessions are kep
 From a terminal it is one command as well, with the version written out:
 
 ```sh
-dsh plugin --profile tui add ceulen-dsh@0.2.16
+dsh plugin --profile tui add ceulen-dsh@0.2.17
 ```
 
 `/ceulen upgrade` prints that line with your profile and the current version.
@@ -198,7 +196,7 @@ and `--apply` says so instead of changing where the bundle comes from.
 
 ### Release line
 
-`package.json` carries this bundle's own version (`0.2.16`) plus
+`package.json` carries this bundle's own version (`0.2.17`) plus
 `release: { line: "stable", distTag: "stable" }`. The upstream Ceulen version it
 tracks lives in `upstream.lock.json` (`0.31.0`). The update check follows the
 `stable` npm dist-tag only, and reports `unknown` when that tag is missing
@@ -1165,6 +1163,16 @@ For the stock behaviour, add this to your profile's `cordis.patch.yml`:
 
 Each version has a tarball and checksums on its
 [release page](https://github.com/VietDo1804/Ceulen-DSH/releases), where one exists.
+
+### 0.2.17 — 29 Nov 2026
+
+- **Fixed:** `/ceulen` printed every module of the bundle under `mounted:`,
+  including the ones in the settings' `disabled` list, and counted them as
+  mounted. It now prints the modules that run, their count, and a `disabled:`
+  line when there is one. A name in `disabled` that is not one of the bundle's
+  modules is in neither list.
+- **Changed:** `/ceulen doctor` prints how many modules the bundle holds and
+  how many are mounted, as two numbers.
 
 ### 0.2.16 — 29 Nov 2026
 
