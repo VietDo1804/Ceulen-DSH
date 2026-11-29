@@ -12,27 +12,23 @@ turn off.
 
 [All versions](#changelog) · [release pages](https://github.com/VietDo1804/Ceulen-DSH/releases)
 
+### 0.2.18 — 30 Nov 2026
+
+| | |
+|---|---|
+| **New: the secret-file guard** | A call that names `.env`, your SSH keys, a saved login or the DSH credential store waits until you allow that file, and lines from those files are taken out of search results. On by default. [Secret files](#secret-files) |
+| **New: `/rewind-files`** | Puts the project files back as they were at an earlier message of the session, with undo. It covers shell commands and subagents too, and leaves your git index, stash and refs alone. [Rewinding files](#rewinding-files) |
+| **New: a scope check at team checkpoints** | The lead is told when a child reports changes outside the `Scope:` of its brief, when two children changed one file, and when the working tree changed in a file no report lists. |
+| **Changed: the destructive-command gate covers more** | Branch and remote deletes, `stash drop`, `find -delete`, `xargs rm`, `rsync --delete`, raw disk writes and container volumes. [Classifier](#classifier-and-the-destructive-command-gate) |
+| **Changed: goals and failed responses** | A goal stops at once on a rejected key, no credit or an unknown model, with the provider's words. A malformed or cut-off response is retried twice. [Goal recovery](#goal-recovery) |
+| **Changed: Brave search without a Brave key** | A profile pinned to Brave searches through DeepSeek's own search instead of failing. |
+| **Fixed: the team board reads a child's final answer** | On DSH 0.2.2-rc.5 a handoff report reached the lead's board only when the child sent it as a message. |
+
 ### 0.2.17 — 29 Nov 2026
 
 | | |
 |---|---|
 | **Fixed: `/ceulen` lists only the modules that run** | A module you had switched off was still printed under `mounted:` and counted as mounted. It now has its own `disabled:` line, and the count is the number of modules that run. |
-
-### 0.2.16 — 29 Nov 2026
-
-| | |
-|---|---|
-| **New: charts written as lines** | `<figure data-chart="area">` with lines such as `Mon: 12` becomes a drawn, themed, animated chart: line, area, columns, bars, donut, stack, and a small trend line beside a number. No coordinates and no chart library. [Guide](#pages-and-explainers-ux_kit) |
-| **New: the `launch` preset, and a rebuilt `pipeline-desk`** | A product page that shows the real screen, built in HTML, in a window on a full-width band. The default work screen now has a KPI strip with trends, one chart and a focus tile. 18 presets in all. |
-| **New: palettes by subject** | `launch`, `pipeline-desk` and `swiss` come in several palettes with the same layout and type. A developer tool gets petrol, a clinic pine, a café brick red; a colour word in the request wins. |
-| **Changed: `ux_kit` reads a request for two things** | What it is about, and what is being built. "A landing page for a dental clinic" now gets a page, not a booking screen, and the result names the preset it passed over. |
-| **Changed: motion under the pointer** | One highlight travels between the items of a group, and a button's hover colour fills from where the pointer came in. Nothing lifts, tilts or recounts. |
-| **New: seven `ux_audit` checks** | A chart that did not draw or whose type cannot show its data, an empty band, text on text, a hover rule that moves things, a submit button that starts disabled, and a form that answers an empty submit with a red border and no words. |
-| **Docs: web tools** | What each web and browser tool does, and what it needs on your machine. [Web tools](#web-tools) |
-
-With plain requests and no mention of presets, palettes or audits,
-`deepseek-v4.1-flash` and `gpt-6.2-sol` got the right preset and palette on the
-first `ux_kit` call and ended with both audits passing on six pages.
 
 ## Contents
 
@@ -106,7 +102,7 @@ DSH has no `tui` template, so the second command installs two things into the
 `dsh plugin`, which runs the package manager inside the profile and mounts
 the bundle there; a plain `npm install ceulen-dsh` only downloads it.
 
-To pin a release, name it: `ceulen-dsh@0.2.17`.
+To pin a release, name it: `ceulen-dsh@0.2.18`.
 
 ### Install a release tarball
 
@@ -116,7 +112,7 @@ then:
 
 ```sh
 npm install -g @deepseek-ai/dsh@0.2.2-rc.5
-dsh plugin --profile tui add @deepseek-harness-tui/dsh-tui@0.20.2 file:/absolute/path/to/ceulen-dsh-0.2.17.tgz
+dsh plugin --profile tui add @deepseek-harness-tui/dsh-tui@0.20.2 file:/absolute/path/to/ceulen-dsh-0.2.18.tgz
 dsh --profile tui
 ```
 
@@ -133,13 +129,13 @@ npm ci --include=dev
 ./release/build.sh
 
 # Install BOTH the TUI app and this bundle into a new profile.
-./release/install.sh --profile tui --with-tui --tarball "$PWD/release/ceulen-dsh-0.2.17.tgz"
+./release/install.sh --profile tui --with-tui --tarball "$PWD/release/ceulen-dsh-0.2.18.tgz"
 dsh --profile tui
 ```
 
 The installer creates the profile under `${DSH_HOME:-$HOME/.dsh}/profiles/tui`
 and does not replace an existing profile's settings. To share the build, send
-`release/ceulen-dsh-0.2.17.tgz`; the other machine needs no clone and no build.
+`release/ceulen-dsh-0.2.18.tgz`; the other machine needs no clone and no build.
 
 ### Develop from a checkout
 
@@ -166,7 +162,7 @@ not hot-reload.
 /ceulen doctor   # compatibility and optional-backend diagnostics
 ```
 
-`/ceulen` shows the release line (`ceulen-dsh 0.2.17 (stable)`), the pinned
+`/ceulen` shows the release line (`ceulen-dsh 0.2.18 (stable)`), the pinned
 Ceulen version, and which modules are mounted. The bundle composes 34 rows.
 
 ### Update
@@ -184,7 +180,7 @@ again to load it; plugin code is not hot-reloaded. Settings and sessions are kep
 From a terminal it is one command as well, with the version written out:
 
 ```sh
-dsh plugin --profile tui add ceulen-dsh@0.2.17
+dsh plugin --profile tui add ceulen-dsh@0.2.18
 ```
 
 `/ceulen upgrade` prints that line with your profile and the current version.
@@ -198,7 +194,7 @@ and `--apply` says so instead of changing where the bundle comes from.
 
 ### Release line
 
-`package.json` carries this bundle's own version (`0.2.17`) plus
+`package.json` carries this bundle's own version (`0.2.18`) plus
 `release: { line: "stable", distTag: "stable" }`. The upstream Ceulen version it
 tracks lives in `upstream.lock.json` (`0.31.0`). The update check follows the
 `stable` npm dist-tag only, and reports `unknown` when that tag is missing
@@ -1287,6 +1283,40 @@ For the stock behaviour, add this to your profile's `cordis.patch.yml`:
 
 Each version has a tarball and checksums on its
 [release page](https://github.com/VietDo1804/Ceulen-DSH/releases), where one exists.
+
+### 0.2.18 — 30 Nov 2026
+
+- **New: the secret-file guard.** A call that names `.env`, `~/.ssh`, a saved
+  login or the DSH credential store waits until you allow that file. On by
+  default; `rules.secrets` sets `ask`, `audit` or `off`. Lines from such a
+  file in the result of `grep` or a shell search are replaced by a note.
+  [Secret files](#secret-files)
+- **New: `/rewind-files`.** Puts the project files back as they were at an
+  earlier message of the session, with undo. Snapshots are taken at each turn
+  start and stored outside the repository. [Rewinding files](#rewinding-files)
+- **New: a scope check at team checkpoints.** The checkpoint notice names a
+  child that reports changes outside the `Scope:` of its brief, a read-only
+  child that wrote, and a file two children changed. In a git repository a
+  second notice names files that changed during the wave and are in no report.
+- **Changed: the destructive-command gate covers more.** Branch and remote
+  deletes, `stash drop`, `find -delete`, `xargs rm`, `rsync --delete`, raw disk
+  writes and container volumes.
+  [Classifier](#classifier-and-the-destructive-command-gate)
+- **Changed: a goal stops at once on a failure no retry can fix.** A rejected
+  key, no credit, an unknown model or a refused request blocks the goal as
+  `recovery-pointless` with the provider's words, instead of five retries over
+  two minutes.
+- **Changed: malformed and cut-off responses are retried.** Twice per step,
+  for every turn, unless the provider's retry policy already covers them.
+  [Goal recovery](#goal-recovery)
+- **Changed: a profile pinned to Brave searches without a Brave key.** The
+  search goes to DeepSeek's own search instead of failing, and `web_search` is
+  withheld from the model when neither has a credential.
+- **Fixed:** a child's handoff report is read from its final answer. On DSH
+  0.2.2-rc.5 the `STATUS:` and `CHANGED:` lines reached the team board only
+  when the child sent the report with `send_message`.
+- **Docs:** the search provider section described how DSH picked a provider
+  before 0.2.2-rc.5. It now says what runs with and without a pin.
 
 ### 0.2.17 — 29 Nov 2026
 
