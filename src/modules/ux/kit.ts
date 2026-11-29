@@ -27,12 +27,24 @@ export const ROLE_NAMES = ['bg', 'surface', 'text', 'muted', 'accent', 'on-accen
 export type RoleName = (typeof ROLE_NAMES)[number]
 type Roles = Partial<Record<RoleName, string>>
 
+/** One preset in other colours: the same names, new values, and the sentence that describes the look. */
+export interface Palette {
+  description: string
+  colors: Record<string, string>
+}
+
 interface Manifest {
   kit: string[]
-  docKit: string[]
+  /** Extra kit files by kind of page: the chart and diagram scripts. */
+  kits: Record<PresetKind, string[]>
   fallback: string
-  routes: Array<{ preset: string; words: string[]; kind?: PresetKind }>
-  presets: Record<string, { kind: PresetKind; roles: Roles }>
+  /** `generic` marks a catch-all row (app, tool, website, product): it can win, but is not worth naming as another match. */
+  routes: Array<{ preset: string; words: string[]; kind?: PresetKind; generic?: boolean }>
+  /** Words that say what is being built, strongest list first. */
+  kinds: Array<{ kind: PresetKind; words: string[] }>
+  /** Palette families by the request's words: colour names first, then subjects. */
+  palettes: Array<{ palette: string; words: string[] }>
+  presets: Record<string, { kind: PresetKind; roles: Roles; palettes?: Record<string, Palette> }>
 }
 
 /** A marker in every generated or copied kit file, so a later run knows its own files. */
@@ -51,20 +63,106 @@ function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
+/** The first of `words` in the text. Whole words only, so "bar" is not found in "sidebar" nor "kho" in "khoảng". */
+function firstWord(text: string, words: string[]): string | null {
+  for (const word of words) {
+    const pattern = new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(word.normalize('NFC').toLowerCase())}(?![\\p{L}\\p{N}])`, 'u')
+    if (pattern.test(text)) return word
+  }
+  return null
+}
+
+export interface Route {
+  preset: string
+  word: string | null
+  kind?: PresetKind
+  /** Set when a kind word moved the request off the first row it matched. */
+  moved?: { from: string; word: string }
+  /** A palette of the preset, from a colour or subject word. Absent: the preset's own colours. */
+  palette?: { id: string; word: string }
+  /** Other rows that matched, in table order: what else the request could have been. */
+  also: Array<{ preset: string; word: string }>
+}
+
 /**
- * The preset for a request: the first table row with a word in it. Whole words
- * only, any case, so "bar" is not found in "sidebar" nor "kho" in "khoảng".
+ * The preset for a request, on two questions asked apart.
+ *
+ * What is it about: the first table row with a word in the request. What is
+ * being built: the first `kinds` list with a word in it. When those disagree
+ * on work screen against page ("a landing page for a dental clinic" matches the
+ * clinic's booking screen first), the first row on the asked side wins, and the
+ * subject still picks the colours. Seen on 2026-11-29: a one-table router that
+ * matched a whole sentence gave a pharmacy system to a ceramics shop.
  */
-export function routePreset(request: string): { preset: string; word: string | null; kind?: PresetKind } {
+export function routePreset(request: string): Route {
   const text = request.normalize('NFC').toLowerCase()
   const table = manifest()
+  const hits: Array<{ row: Manifest['routes'][number]; word: string }> = []
   for (const row of table.routes) {
-    for (const word of row.words) {
-      const pattern = new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(word.normalize('NFC').toLowerCase())}(?![\\p{L}\\p{N}])`, 'u')
-      if (pattern.test(text)) return row.kind === undefined ? { preset: row.preset, word } : { preset: row.preset, word, kind: row.kind }
+    const word = firstWord(text, row.words)
+    if (word !== null) hits.push({ row, word })
+  }
+  const isApp = (row: Manifest['routes'][number]): boolean => (row.kind ?? table.presets[row.preset]?.kind) === 'app'
+  let pick = hits[0]
+  let moved: Route['moved']
+  if (pick !== undefined) {
+    for (const tier of table.kinds) {
+      const word = firstWord(text, tier.words)
+      if (word === null) continue
+      if ((tier.kind === 'app') !== isApp(pick.row)) {
+        const other = hits.find(hit => isApp(hit.row) === (tier.kind === 'app'))
+        if (other !== undefined) {
+          moved = { from: pick.row.preset, word }
+          pick = other
+        }
+      }
+      break
     }
   }
-  return { preset: table.fallback, word: null }
+  const preset = pick?.row.preset ?? table.fallback
+  const also: Route['also'] = []
+  for (const hit of hits) {
+    if (hit.row.generic === true || hit.row.preset === preset || also.some(entry => entry.preset === hit.row.preset)) continue
+    if (also.length < 2) also.push({ preset: hit.row.preset, word: hit.word })
+  }
+  const palette = routePalette(text, preset)
+  return {
+    preset,
+    word: pick?.word ?? null,
+    ...(pick?.row.kind === undefined ? {} : { kind: pick.row.kind }),
+    ...(moved === undefined ? {} : { moved }),
+    ...(palette === undefined ? {} : { palette }),
+    also,
+  }
+}
+
+/** The palette of `preset` for a request: the first palette row with a word in it that the preset has. */
+function routePalette(text: string, preset: string): Route['palette'] {
+  const table = manifest()
+  const own = table.presets[preset]?.palettes
+  if (own === undefined) return undefined
+  for (const row of table.palettes) {
+    if (own[row.palette] === undefined) continue
+    const word = firstWord(text, row.words)
+    if (word !== null) return { id: row.palette, word }
+  }
+  return undefined
+}
+
+/** A preset's DESIGN.md in another palette: every colour value swapped by name, in the frontmatter and in the audit pairs. */
+export function paletteDesign(design: string, palette: Palette): string {
+  const swap = new Map(designColours(design).map(([name, hex]) => [hex.toUpperCase(), palette.colors[name] ?? hex]))
+  return design
+    .replace(/^description:.*$/m, () => `description: ${palette.description}`)
+    .replace(/#[0-9a-fA-F]{6}\b/g, hex => swap.get(hex.toUpperCase()) ?? hex)
+}
+
+/** A preset's example page in another palette: the colour values of its `:root` block swapped by name. */
+export function paletteExample(example: string, palette: Palette): string {
+  const block = rootBlock(example)
+  if (block === undefined) return example
+  const next = block.replace(/(--([a-z0-9-]+)\s*:\s*)#[0-9a-fA-F]{3,8}\b/gi, (all: string, head: string, name: string) => (palette.colors[name] === undefined ? all : `${head}${palette.colors[name]}`))
+  return example.replace(block, () => next)
 }
 
 export interface Stack {
@@ -174,7 +272,7 @@ export function presetTokens(id: string, example: string, roles: Roles): string 
     '   In your stylesheet use var(--name), never a hex value. */',
     ':root {',
     ...body,
-    '  /* roles the kit files read (base.css, diagram.js) */',
+    '  /* roles the kit files read (base.css, chart.js, diagram.js) */',
     ...roleLines(roles),
     '}',
     '',
@@ -188,7 +286,7 @@ export function designTokens(colours: Array<[string, string]>, roles: Roles): st
     '   Change a token here and in DESIGN.md together. In your stylesheet use var(--name), never a hex value. */',
     ':root {',
     ...colours.map(([name, value]) => `  --${name}: ${value};`),
-    '  /* roles the kit files read (base.css, diagram.js) */',
+    '  /* roles the kit files read (base.css, chart.js, diagram.js) */',
     ...roleLines(roles),
     ...(roles.link === undefined ? [] : ['  --m-accent: var(--k-link);']),
     ...(roles.surface === undefined ? [] : ['  --m-surface: var(--k-surface);']),
@@ -202,23 +300,31 @@ export function fontsHref(example: string): string | undefined {
   return /href="(https:\/\/fonts\.googleapis\.com\/css2\?[^"]+)"/.exec(example)?.[1]
 }
 
+const CHART_LINE = 'Every chart is `<figure data-chart="area"><pre>` + lines such as `Mon: 12` + `</pre><figcaption>…</figcaption></figure>`; types: line, area, columns, bars, donut, stack. A trend beside a number is `<span data-spark="4,6,5,9"></span>`. Never draw a chart as your own `<svg>` and never write a coordinate.'
+
 const RECIPES: Record<PresetKind, string[]> = {
   doc: [
     'A page to read. One `h1` with `data-words`, a contents list, then sections that each open with an `h2 data-sweep`.',
     'Every diagram is `<figure data-diagram><pre>` + lines such as `User -> Router: prompt` + `</pre><figcaption>…</figcaption></figure>`. Never place a box or an arrow by hand, and never draw a diagram as your own `<svg>`. Add `step: A, B | what happens` lines for a walkthrough.',
+    `Numbers that compare become a chart, not a sentence. ${CHART_LINE}`,
     'Key numbers go in `<span data-count>`, a timeline in `<ol data-rail>` with `data-dot` markers, wide tables inside `<div class="scroll-x">`.',
     '`data-load` on the other first-screen blocks, `data-arrive` on every card, row and callout below the first screen.',
   ],
   app: [
-    'A screen people work in. One primary action per view; numbers that line up use `tabular-nums`.',
-    'Key numbers in `<span data-count>`, bars with `data-fill`, rows and cards with `data-arrive`, filters with `data-filter` and `aria-pressed`.',
-    'Every table sits in `<div class="scroll-x">` and has an empty state; every form control has a `<label>`; show loading and error states.',
-    'Motion that follows the pointer is off here (`data-pointer="off"` on `<html>`): people work in this screen for hours. Hover and focus states stay.',
+    'A screen people work in, built from these parts in this order: a shell (sidebar or top bar with the product name, nav with counts, who is signed in) · a header (page title, one primary action) · a KPI strip (3–4 numbers, each with what changed and a trend) · one chart that answers the screen\'s main question · the working table or list with its toolbar (search, filter buttons, result count) · a side column (activity, detail, or the form).',
+    CHART_LINE,
+    'Give the screen colour in two places only: the shell, and one tile for the single thing that needs attention, both on the preset\'s inverse or accent colour. A screen of white boxes on grey reads as unfinished. Status is a chip with a word, never colour alone.',
+    'Key numbers in `<span data-count>`, bars with `data-fill`, rows and cards with `data-arrive`, filters with `data-filter` and `aria-pressed`. Numbers that line up use `tabular-nums`.',
+    'Every table sits in `<div class="scroll-x">` and has an empty state; every form control has a `<label>`; a form\'s submit button stays enabled, and a field that fails says why in words under it (`aria-invalid`, `aria-describedby`); show loading and error states. On a phone the sidebar becomes a top bar: drop its `min-height` there.',
+    'Hover is a colour and nothing else (`tr:hover`, nav links, `.btn:hover`): no lift, tilt or scale. The kit turns those colours into one highlight that travels between nav items and table rows and a fill on buttons; `data-glide` on the KPI strip makes it travel there too.',
   ],
   page: [
-    'A page that presents. `data-words` on the headline, `data-load` on the other first-screen blocks, `data-arrive` on every item below the first screen.',
-    'One signature element, in the form the preset\'s Signature section describes, made from this subject. Real copy, no placeholder text.',
-    'Vary the motion by content: numbers count (`data-count`), bars fill (`data-fill`), lists arrive from a side (`data-arrive="left"`).',
+    'A page that presents. Build at least six sections, each laid out differently from the one before: nav · hero (headline with `data-words`, one sentence, one action, and the page\'s visual) · proof (numbers that count, or names) · what it does (2–4 parts, never identical cards in a row) · how it works or a comparison · the offer or pricing · questions in `<details>` · a closing band with the action again · footer.',
+    'The visual shows the product or the subject itself, never decoration: the preset\'s signature element made from this subject, a framed mock of the real screen built in HTML, a chart of a real number, or `<figure data-diagram><pre>` + lines such as `Write -> Sync: saved` + `</pre><figcaption>…</figcaption></figure>` for how it works.',
+    CHART_LINE,
+    'At least one section sits full width on the inverse or accent colour. Large display text gets its own column or row: it never runs under or over other text.',
+    '`data-load` on the other first-screen blocks, `data-arrive` on every item below the first screen; numbers count (`data-count`), bars fill (`data-fill`), lists arrive from a side (`data-arrive="left"`). Real copy about this subject, no placeholder text.',
+    'Hover is a colour and nothing else: no lift, tilt or scale. The kit makes it travel between nav links and questions and fill buttons; `data-glide` on the row of plans or cards gives them a frame that travels.',
   ],
 }
 
@@ -228,7 +334,7 @@ export interface StartOptions {
   cwd: string
   /** Folder for the page, relative to `cwd` or absolute inside it. */
   dir?: string
-  /** A preset id, when the user names one. */
+  /** A preset id, or `id/palette`, when the user names one. */
   preset?: string
 }
 
@@ -258,8 +364,13 @@ export async function startKit(options: StartOptions): Promise<string> {
   const dir = resolvePath(options.cwd, options.dir ?? '.')
   if (!inside(options.cwd, dir)) throw new Error(`\`dir\` must be inside the working directory (${options.cwd}).`)
   const table = manifest()
-  if (options.preset !== undefined && table.presets[options.preset] === undefined) {
-    throw new Error(`Unknown preset "${options.preset}". Presets: ${Object.keys(table.presets).join(', ')}. Leave \`preset\` out to choose from the request.`)
+  const [named, namedPalette] = options.preset === undefined ? [] : options.preset.split('/').map(part => part.trim())
+  if (named !== undefined && table.presets[named] === undefined) {
+    throw new Error(`Unknown preset "${named}". Presets: ${Object.keys(table.presets).join(', ')}. Leave \`preset\` out to choose from the request.`)
+  }
+  if (named !== undefined && namedPalette !== undefined && table.presets[named]!.palettes?.[namedPalette] === undefined) {
+    const have = Object.keys(table.presets[named]!.palettes ?? {})
+    throw new Error(`Preset "${named}" has no palette "${namedPalette}". ${have.length > 0 ? `Its palettes: ${have.join(', ')}.` : 'It has one palette, its own.'} Leave the palette out to choose from the request.`)
   }
 
   const stack = detectStack(dir)
@@ -271,6 +382,7 @@ export async function startKit(options: StartOptions): Promise<string> {
   const lines: string[] = []
   let kind: PresetKind
   let exampleNote = ''
+  let paletteNote = false
   let fonts: string | undefined
   let htmlAttributes = 'lang="en"'
   let tokenNames: string[] = []
@@ -288,35 +400,51 @@ export async function startKit(options: StartOptions): Promise<string> {
       written.push(join(assets, 'tokens.css'))
     }
     tokenNames = colours.map(([name]) => `--${name}`)
-  } else if (stack.system !== undefined && options.preset === undefined) {
+  } else if (stack.system !== undefined && named === undefined) {
     kind = routed.kind ?? table.presets[routed.preset]?.kind ?? 'app'
     lines.push(`ux_kit: ${stack.system} is installed in ${dir} — its tokens are the design system, so no preset was applied.`)
     lines.push('Write those real tokens (colours, radius, type) into DESIGN.md before any markup; never invent new ones.')
   } else {
-    const id = options.preset ?? routed.preset
+    const id = named ?? routed.preset
     const preset = table.presets[id]!
     // The row that matched may say what kind of page this is; a named preset speaks for itself.
-    kind = (options.preset === undefined ? routed.kind : undefined) ?? preset.kind
-    const example = await readFile(presetFile(id, 'example.html'), 'utf8')
+    kind = (named === undefined ? routed.kind : undefined) ?? preset.kind
+    // The subject still picks the colours of a named preset, unless the palette was named too.
+    const colours = namedPalette !== undefined ? { id: namedPalette, word: null } : named === undefined ? routed.palette : routePalette(request.normalize('NFC').toLowerCase(), id)
+    const palette = colours === undefined ? undefined : preset.palettes?.[colours.id]
+    const source = await readFile(presetFile(id, 'example.html'), 'utf8')
+    const example = palette === undefined ? source : paletteExample(source, palette)
     await mkdir(dir, { recursive: true })
-    await copyFile(presetFile(id, 'DESIGN.md'), designPath)
+    const design = await readFile(presetFile(id, 'DESIGN.md'), 'utf8')
+    await writeFile(designPath, palette === undefined ? design : paletteDesign(design, palette))
     written.push(designPath)
     const tokens = join(assets, 'tokens.css')
     if (await exists(tokens)) kept.push(tokens)
     else {
       await mkdir(assets, { recursive: true })
-      await writeFile(tokens, presetTokens(id, example, preset.roles))
+      await writeFile(tokens, presetTokens(palette === undefined || colours === undefined ? id : `${id}/${colours.id}`, example, preset.roles))
       written.push(tokens)
     }
     fonts = fontsHref(example)
     htmlAttributes = /<html([^>]*)>/.exec(example)?.[1]?.trim() ?? htmlAttributes
     tokenNames = [...(rootBlock(example) ?? '').matchAll(/(--[a-z0-9-]+)\s*:/gi)].map(match => match[1]!).filter(name => !name.startsWith('--k-') && !name.startsWith('--m-'))
-    const why = options.preset !== undefined ? 'named in the call' : routed.word === null ? 'no table word matched, so the fallback' : `the request says "${routed.word}"`
-    lines.push(`ux_kit: preset \`${id}\` (${why}). Kind: ${kind === 'doc' ? 'a page to read' : kind === 'app' ? 'a screen people work in' : 'a page that presents'}.`)
+    const sort = (of: PresetKind): string => (of === 'doc' ? 'a page to read' : of === 'app' ? 'a screen people work in' : 'a page that presents')
+    const why = named !== undefined
+      ? 'named in the call'
+      : routed.word === null
+        ? 'no table word matched, so the fallback'
+        : routed.moved === undefined
+          ? `the request says "${routed.word}"`
+          : `the request says "${routed.moved.word}", so it is ${sort(kind)} and \`${routed.moved.from}\` was passed over`
+    const tint = palette === undefined || colours === undefined ? '' : `, palette \`${colours.id}\` (${colours.word === null ? 'named in the call' : `the request says "${colours.word}"`})`
+    lines.push(`ux_kit: preset \`${id}\` (${why})${tint}. Kind: ${sort(kind)}.`)
+    const others = named !== undefined ? [] : routed.also.filter(entry => entry.preset !== routed.moved?.from)
+    if (others.length > 0) lines.push(`Other rows that matched: ${others.map(entry => `\`${entry.preset}\` ("${entry.word}")`).join(', ')}. Keep \`${id}\` unless the user names another preset.`)
     exampleNote = presetFile(id, 'example.html')
+    paletteNote = palette !== undefined
   }
 
-  const kit = [...table.kit, ...(kind === 'doc' ? table.docKit : [])]
+  const kit = [...table.kit, ...(table.kits[kind] ?? [])]
   for (const file of kit) await place(kitFile(file), join(assets, file), written, kept)
 
   const show = (paths: string[]): string => paths.map(path => relative(dir, path) || '.').join(', ')
@@ -327,7 +455,7 @@ export async function startKit(options: StartOptions): Promise<string> {
 
   const steps: string[] = []
   if (existing === undefined && stack.system === undefined) steps.push('Add your `Direction:` line under the frontmatter of DESIGN.md: `Direction: <concept> · signature: <element> · motion: <load> + <scroll>`. Keep its palette and fonts.')
-  if (exampleNote !== '') steps.push(`Read ${exampleNote} once. It shows this preset's layout, states and motion markup working; build your page in that shape with your own content.`)
+  if (exampleNote !== '') steps.push(`Read ${exampleNote} once. It shows this preset's layout, states and motion markup working; build your page in that shape with your own content.${paletteNote ? ' Its colours are the preset\'s own; yours are in tokens.css under the same names.' : ''}`)
   if (stack.framework === 'html') {
     const head = [
       `<html ${htmlAttributes}>`,
@@ -353,8 +481,8 @@ export async function startKit(options: StartOptions): Promise<string> {
     ].join('\n'))
   }
   // Seen live: with no pointer to the table, flash read motion.js itself (five reads) to learn the attributes.
-  const references = [packageFile('skills', 'ux-design', 'references', 'motion.md'), ...(kind === 'doc' ? [packageFile('skills', 'ux-design', 'references', 'diagram.md')] : [])]
-  steps.push(`${RECIPES[kind].join('\n')}\nThe attributes are listed in ${references.join(' and ')}. Read that, not the kit's source.`)
+  const references = ['motion', ...(kit.includes('chart.js') ? ['chart'] : []), ...(kit.includes('diagram.js') ? ['diagram'] : [])].map(name => packageFile('skills', 'ux-design', 'references', `${name}.md`))
+  steps.push(`${RECIPES[kind].join('\n')}\nThe attributes and line formats are listed in ${references.join(', ')}. Read those, not the kit's source.`)
   const page = stack.framework === 'html' ? pathToFileURL(join(dir, 'index.html')).href : 'http://localhost:<port>/'
   steps.push(`When the page renders, call ux_audit { "url": "${page}", "path": "${stack.framework === 'html' ? relative(options.cwd, join(dir, 'styles.css')) || 'styles.css' : '<your stylesheet>'}", "motion": true } and look at the screenshots. Fix every finding and run it again until both verdicts are PASS.`)
   if (stack.framework === 'html') steps.push('If the user wants one file to send or open offline, finish with ux_kit { "action": "bundle", "page": "<the page>" }.')
@@ -433,12 +561,12 @@ function writeRefusal(ctx: PluginContext, exec: ToolRunContext): string | undefi
 export function registerKitTool(ctx: PluginContext): void {
   registerToolSafe(ctx, ceulenTool({
     name: 'ux_kit',
-    description: 'Start UI work, or bundle a finished page. No model call. `action: "start"` (default): call it FIRST for any new page, screen, explainer or report, before writing markup. Pass the user\'s request verbatim; it picks the design preset from the words, then writes DESIGN.md, tokens.css and the kit files (base.css for focus, disabled and touch-target states; motion.js + motion.css; diagram.js for explainers) into the folder, and returns the head to paste, the token names, a recipe for this kind of page, and the ux_audit call to run next. An existing DESIGN.md or installed design system is kept, never replaced. `action: "bundle"`: inline a page\'s local CSS and JS into one self-contained HTML file to send or open offline.',
+    description: 'Start UI work, or bundle a finished page. No model call. `action: "start"` (default): call it FIRST for any new page, screen, explainer or report, before writing markup. Pass the user\'s request verbatim; it picks the design preset from the words and, for the presets that have several, a palette for the subject, then writes DESIGN.md, tokens.css and the kit files (base.css for focus, disabled and touch-target states; motion.js + motion.css; chart.js for charts written as lines of data; diagram.js for explainers and pages that present) into the folder, and returns the head to paste, the token names, a recipe for this kind of page, and the ux_audit call to run next. An existing DESIGN.md or installed design system is kept, never replaced. `action: "bundle"`: inline a page\'s local CSS and JS into one self-contained HTML file to send or open offline.',
     parameters: objectSchema({
       action: { type: 'string', enum: ['start', 'bundle'], description: 'start (default) or bundle.' },
       request: { type: 'string', description: 'start: the user\'s own words for this UI, verbatim, in their language. The preset is chosen from them.' },
       dir: { type: 'string', description: 'start: folder for the page, inside the working directory. Default: the working directory.' },
-      preset: { type: 'string', description: 'start: a preset id, ONLY when the user names one. Otherwise leave it out.' },
+      preset: { type: 'string', description: 'start: a preset id, or `id/palette`, ONLY when the user names one. Otherwise leave it out.' },
       page: { type: 'string', description: 'bundle: the HTML page to make self-contained.' },
       out: { type: 'string', description: 'bundle: output path. Default: <page>.single.html beside the page.' },
     }),

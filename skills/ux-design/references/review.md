@@ -39,6 +39,15 @@ named; text contrast against its *inherited* background. `ux_audit {url}`
 reports all of these automatically — fix what it finds, then check what it
 cannot (keyboard order, focus trapping, screen-reader naming).
 
+Forms: a form that validates itself (`novalidate`) has to answer in words. The
+audit presses submit on such a form with its required fields still empty and
+reports `form-errors` when nothing is said (a red border is not an answer), or
+when the messages are tied to no field. Write what the field needs under it,
+set `aria-invalid="true"` on the field and point its `aria-describedby` at the
+message. The audit sends nothing: network calls are replaced before the press.
+A submit button that starts disabled is `submit-disabled`: leave it enabled and
+answer on submit. A placeholder is not a label (`unlabelled-input`).
+
 ## Report shape (fixed, ranked)
 
 ```

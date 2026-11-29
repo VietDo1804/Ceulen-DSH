@@ -273,6 +273,8 @@
 
   /* the pill behind the active filter button */
   let pill = null
+  /* set further down: puts the pointer's highlight away when the rows under it are about to change */
+  let hush = () => {}
   function movePill (chip) {
     if (pill === null) return
     const bar = chip.parentElement.getBoundingClientRect()
@@ -315,6 +317,7 @@
     if (chip === null || chip === undefined) return
     for (const other of all('[data-filter]')) other.setAttribute('aria-pressed', String(other === chip))
     movePill(chip)
+    hush()
     if (listNow() === null) return
     if (calm) apply(chip.dataset.filter)
     else glide(chip.dataset.filter)
@@ -422,27 +425,22 @@
       bar.style.transform = `scaleX(${max > 0 ? scrollY / max : 0})`
     })
   })
-  const drifters = []
-  const placeDrifter = (item) => { item.el.style.translate = `${item.x.toFixed(1)}px ${(scrollY * item.speed + item.y).toFixed(1)}px` }
   const drifting = new WeakSet()
   scanners.push((find) => {
     for (const el of find('[data-parallax]')) {
       if (drifting.has(el)) continue
       drifting.add(el)
-      const item = { el, speed: Number(el.dataset.parallax) || 0.2, x: 0, y: 0 }
-      drifters.push(item)
+      const speed = Number(el.dataset.parallax) || 0.2
       scrollers.push(() => {
-        if (el.isConnected) { placeDrifter(item); return true }
-        drifters.splice(drifters.indexOf(item), 1)
-        return false
+        if (el.isConnected) el.style.translate = `0 ${(scrollY * speed).toFixed(1)}px`
+        return el.isConnected
       })
     }
   })
-  let railHeld = null
   const railed = new WeakSet()
   function watchRail (rail) {
     rail.classList.add('m-railed')
-    const place = () => {
+    scrollers.push(() => {
       if (!rail.isConnected) return false
       const box = rail.getBoundingClientRect()
       const rows = [...rail.children].filter((row) => !row.hidden && !row.classList.contains('m-leaving') && row.querySelector('[data-dot]') !== null)
@@ -450,16 +448,14 @@
       const dots = rows.map((row) => row.querySelector('[data-dot]').getBoundingClientRect())
       const first = dots[0].top + dots[0].height / 2
       const end = dots[dots.length - 1].top + dots[dots.length - 1].height / 2
-      const line = rail === railHeld?.rail ? railHeld.y : innerHeight * 0.62
+      const line = innerHeight * 0.62
       rail.style.setProperty('--m-rail-x', `${dots[0].left + dots[0].width / 2 - box.left}px`)
       rail.style.setProperty('--m-rail-top', `${first - box.top}px`)
       rail.style.setProperty('--m-rail-h', `${end - first}px`)
       rail.style.setProperty('--m-p', Math.min(Math.max((line - first) / Math.max(end - first, 1), 0), 1).toFixed(4))
       rows.forEach((row, i) => { row.classList.toggle('m-lit', dots[i].top < line) })
       return true
-    }
-    rail.mPlace = place
-    scrollers.push(place)
+    })
   }
   scanners.push((find) => {
     for (const rail of find('[data-rail]')) {
@@ -472,94 +468,303 @@
   addEventListener('resize', queueScroll)
   document.fonts?.ready.then(queueScroll)
 
-  /* pointer. Two kinds of motion, both on transform-like properties only:
-     the wave is a continuous response that falls off with distance, so what sits
-     near the cursor moves and settles behind it; the replays fire once when the
-     cursor arrives at something. No touch, because touch has no resting pointer. */
-  const reach = 220
-  const pull = (distance) => (distance >= reach ? 0 : (1 - distance / reach) ** 2)
-  const gap = (box, x, y) => Math.hypot(Math.max(box.left - x, 0, x - box.right), Math.max(box.top - y, 0, y - box.bottom))
+  /* pointer. Only what the pointer is on answers, and it answers without moving.
+     The items of one group (the links of a nav, the rows of a table, a list of data-arrive
+     rows, a set of questions, the children of [data-glide]) share one highlight that travels
+     from item to item: the group's own ::before, clipped to the item. A button's hover colour
+     opens from the point where the pointer came in: a gradient in its own background.
+     So nothing is added to the page, and the page's own :hover colours say what the
+     highlight and the fill look like. No touch, because touch has no resting pointer. */
+  const pointerOff = () => root.dataset.pointer === 'off'
+  const idle = ':disabled, [aria-disabled="true"], [data-filter]'
+  /* a pressed, current or selected thing is filled for now, not for good */
+  const held = '[aria-pressed="true"], [aria-current]:not([aria-current="false"]), [aria-selected="true"], [aria-checked="true"]'
+  const clear = (colour) => /^transparent$|^rgba\(.*,\s*0\)$|\/\s*0\)$/.test(colour)
+  const painted = (el) => {
+    const style = getComputedStyle(el)
+    return style.backgroundImage !== 'none' || !clear(style.backgroundColor)
+  }
+  /* the background the page gives a thing while the pointer is on it. Read from the thing itself,
+     with the kit's class off and transitions off for the length of the reading: a stylesheet
+     opened from a file or another site cannot be read, and the cascade is the browser's to run. */
+  function hoverColour (el, mark, alsoFirstChild) {
+    const parts = alsoFirstChild && el.firstElementChild !== null ? [el, el.firstElementChild] : [el]
+    const kept = parts.map((part) => [part.style.getPropertyValue('transition'), part.style.getPropertyPriority('transition')])
+    const marked = el.classList.contains(mark)
+    for (const part of parts) part.style.setProperty('transition', 'none', 'important')
+    el.classList.remove(mark)
+    const colours = parts.map((part) => getComputedStyle(part).backgroundColor)
+    if (marked) el.classList.add(mark)
+    /* read again with the class back, so taking the transitions off below changes nothing and starts nothing */
+    void getComputedStyle(el).backgroundColor
+    parts.forEach((part, i) => {
+      if (kept[i][0] === '') part.style.removeProperty('transition')
+      else part.style.setProperty('transition', kept[i][0], kept[i][1])
+    })
+    return colours
+  }
 
-  const kinds = [
-    ['li[data-arrive]', 'row'],
-    /* a table row keeps still under the pointer: it would slide over the rows beside it */
-    ['[data-arrive]:not(li, tr)', 'card'],
-    ['[data-filter]', 'chip'],
-    ['[data-count]', 'number'],
-    ['.m-word', 'word'],
-    ['[data-pop]', 'pill'],
-    ['[data-dot]', 'dot'],
-  ]
-  let targets = []
-  const tracked = new WeakSet()
-  scanners.push((find) => {
-    for (const [selector, kind] of kinds) {
-      for (const el of find(selector)) {
-        if (tracked.has(el)) continue
-        tracked.add(el)
-        targets.push({ el, kind, anchor: kind === 'dot' ? el.closest('li') ?? el : el, now: 0, x: 0, y: 0 })
+  /* which item of which group an element belongs to: the innermost one wins */
+  function itemAt (el) {
+    let best = null
+    const offer = (item, group, named) => {
+      if (item === null || group === null || item === group || !group.contains(item)) return
+      if (best === null || (best.item !== item && best.item.contains(item))) best = { item, group, named }
+    }
+    const named = el.closest('[data-glide]')
+    if (named !== null) {
+      const within = named.dataset.glide
+      if (within !== '' && within !== 'off') {
+        let item = null
+        try { item = el.closest(within) } catch { /* not a selector */ }
+        offer(item, named, true)
+      } else if (named.matches('table, tbody')) offer(el.closest('tbody > tr'), named, true)
+      else {
+        let child = el
+        while (child !== named && child.parentElement !== named) child = child.parentElement
+        offer(child, named, true)
       }
     }
-  })
-  const paint = {
-    row: (item) => item.el.style.setProperty('--m-lean', `${(item.now * 12).toFixed(2)}px`),
-    dot: (item) => { item.el.style.scale = (1 + item.now * 0.9).toFixed(3) },
-    pill: (item) => { item.el.style.scale = (1 + item.now * 0.1).toFixed(3) },
-    number: (item) => { item.el.style.translate = `0 ${(item.now * -5).toFixed(2)}px` },
-    word: (item) => { item.el.style.translate = `0 ${(item.now * -5).toFixed(2)}px` },
-    chip: (item) => { item.el.style.translate = `${(item.x * 6).toFixed(2)}px ${(item.y * 6).toFixed(2)}px` },
-    card: (item) => {
-      item.el.style.translate = `${(item.x * 5).toFixed(2)}px ${(item.y * 5).toFixed(2)}px`
-      // A wide panel tilted by the same angle swings far at its edges, so only cards tilt.
-      if (item.el.offsetWidth > 520) return
-      item.el.style.transform = item.now < 0.002 ? '' : `perspective(900px) rotateX(${(item.y * -3).toFixed(2)}deg) rotateY(${(item.x * 3).toFixed(2)}deg)`
-    },
+    const row = el.closest('tbody > tr')
+    offer(row, row?.parentElement ?? null, false)
+    const link = el.closest('a, button, [role="tab"], [role="menuitem"]')
+    offer(link, link?.closest('nav, [role="navigation"], [role="tablist"], [role="menu"]') ?? null, false)
+    const question = el.closest('summary')
+    const fold = question?.parentElement ?? null
+    if (fold !== null && fold.matches('details') && (fold.previousElementSibling?.matches('details') || fold.nextElementSibling?.matches('details'))) offer(question, fold.parentElement, false)
+    const line = el.closest('li[data-arrive]')
+    offer(line, line?.parentElement ?? null, false)
+    return best === null || best.item.matches(idle) || best.item.closest('[data-glide="off"]') !== null ? null : best
   }
 
-  let pointerX = -9999
-  let pointerY = -9999
-  let waving = false
-  const step = () => {
-    targets = targets.filter((item) => item.el.isConnected)
-    const boxes = targets.map((item) => item.anchor.getBoundingClientRect())
-    const own = targets.map((item, i) => (item.anchor === item.el ? boxes[i] : item.el.getBoundingClientRect()))
-    let moving = false
-    targets.forEach((item, i) => {
-      const hidden = boxes[i].width === 0
-      const want = hidden ? 0 : pull(gap(boxes[i], pointerX, pointerY))
-      const box = own[i]
-      const unit = Math.max(Math.hypot(box.width, box.height) / 2, 1)
-      const wantX = want === 0 ? 0 : Math.max(-1, Math.min(1, (pointerX - (box.left + box.width / 2)) / unit)) * want
-      const wantY = want === 0 ? 0 : Math.max(-1, Math.min(1, (pointerY - (box.top + box.height / 2)) / unit)) * want
-      const before = item.now + Math.abs(item.x) + Math.abs(item.y)
-      item.now += (want - item.now) * 0.16
-      item.x += (wantX - item.x) * 0.16
-      item.y += (wantY - item.y) * 0.16
-      if (Math.abs(want - item.now) + Math.abs(wantX - item.x) + Math.abs(wantY - item.y) > 0.004) moving = true
-      else if (want === 0) { item.now = 0; item.x = 0; item.y = 0 }
-      if (before !== 0 || item.now !== 0) paint[item.kind](item)
-    })
-    const middleX = innerWidth / 2
-    const middleY = innerHeight / 2
-    for (const item of drifters) {
-      const wantX = pointerX < -999 ? 0 : (middleX - pointerX) / middleX * 16
-      const wantY = pointerX < -999 ? 0 : (middleY - pointerY) / middleY * 10
-      item.x += (wantX - item.x) * 0.08
-      item.y += (wantY - item.y) * 0.08
-      if (Math.abs(wantX - item.x) + Math.abs(wantY - item.y) > 0.05) moving = true
-      placeDrifter(item)
+  /* can this item take the highlight, and where does the highlight live. Judged at the scan,
+     while the pointer is elsewhere, so the colours read are the resting ones. */
+  const verdicts = new WeakMap()
+  const framed = new WeakMap()
+  function judge ({ item, group, named }) {
+    if (verdicts.has(item)) return verdicts.get(item)
+    const say = (verdict) => { verdicts.set(item, verdict); return verdict }
+    const host = group.matches('table, tbody') ? group.closest('table')?.parentElement ?? null : group
+    if (host === null || host === document.body || host === root) return say(null)
+    const own = painted(item)
+    /* a group whose items have their own surface (cards) gets a frame around the item, not a tint under it */
+    let frame = false
+    if (named && !item.matches('tr')) {
+      if (!framed.has(group)) {
+        const within = group.dataset.glide ?? ''
+        const peers = (within === '' ? [...group.children] : all(within, group)).filter((peer) => peer !== item && !peer.matches('script, style, template')).slice(0, 3)
+        framed.set(group, peers.length === 0 ? own : peers.every(painted))
+      }
+      frame = framed.get(group)
     }
-    waving = moving
-    if (moving) requestAnimationFrame(step)
+    /* a filled button in a nav is not a row of it: its own hover colour answers. Something filled
+       only by its state, or only because the pointer is already on it, is asked again next time. */
+    if (own && !frame) return item.matches(held) || item.matches(':hover') ? null : say(null)
+    if (!frame) {
+      /* a tint under the item only shows through if nothing between the group and the item is filled */
+      for (let at = item.parentElement; at !== null && at !== host; at = at.parentElement) if (painted(at)) return say(null)
+      if (item.matches('tr') && item.firstElementChild !== null && painted(item.firstElementChild) && !item.matches(':hover')) return say(null)
+    }
+    return say(claim(host) ? { host, frame } : null)
   }
-  const stir = () => {
-    if (waving) return
-    waving = true
-    requestAnimationFrame(step)
+  /* the highlight is the group's ::before, or its ::after when the page already uses the first.
+     To sit under the items it needs the group to be its own layer, and positioned. Both are refused
+     where they would change the page: a menu or popup inside that stacks above the rest of the page
+     would be held under it, and one placed against something outside the group would jump. */
+  const refused = new WeakSet()
+  function claim (host) {
+    if (host.classList.contains('m-glide')) return true
+    if (refused.has(host)) return false
+    const taken = (pseudo) => !/^(none|normal)$/.test(getComputedStyle(host, pseudo).content)
+    const after = taken('::before')
+    const loose = getComputedStyle(host).position === 'static'
+    const harmed = () => all('*', host).slice(0, 400).some((el) => {
+      const style = getComputedStyle(el)
+      if (style.position !== 'absolute' && style.position !== 'fixed') return false
+      return style.zIndex !== 'auto' || (loose && style.position === 'absolute' && el.offsetParent !== null && !host.contains(el.offsetParent))
+    })
+    if ((after && taken('::after')) || harmed()) {
+      refused.add(host)
+      return false
+    }
+    host.classList.toggle('m-glide-rel', loose)
+    host.classList.toggle('m-glide-after', after)
+    host.classList.add('m-glide')
+    return true
   }
-  addEventListener('scroll', () => { if (pointerX > -999) stir() }, { passive: true })
+  /* a framework re-render can wipe the classes: they go back on whenever the item is met again */
+  function mark (item, verdict) {
+    if (verdict === null || !claim(verdict.host)) return false
+    if (!verdict.frame) item.classList.add('m-glide-item')
+    return true
+  }
 
-  /* replays: what the cursor arrives at plays again */
+  const glides = new WeakMap()
+  let over = null
+  function place (item, { host, frame }) {
+    let state = glides.get(host)
+    if (state === undefined) {
+      state = { lit: false, timer: 0, left: 0, top: 0, bleed: 0 }
+      glides.set(host, state)
+    }
+    clearTimeout(state.timer)
+    const style = getComputedStyle(item)
+    const hostStyle = getComputedStyle(host)
+    let colour = null
+    if (!frame) {
+      /* a row may be coloured through its cells: `tr:hover td` */
+      const [whole, cell] = hoverColour(item, 'm-glide-item', item.matches('tr'))
+      colour = !clear(whole) ? whole : cell !== undefined && !clear(cell) ? cell : null
+      item.classList.toggle('m-glide-cells', colour !== null && clear(whole))
+    }
+    /* an item the page gave a hover colour, or padding, has its shape. A bare line of text has none:
+       the highlight hugs its content (not the space under it that separates the rows) with room around */
+    const bare = !frame && colour === null && !item.matches('tr') && parseFloat(style.paddingLeft) < 6 && parseFloat(style.paddingTop) < 4
+    const edged = (el) => el !== null && parseFloat(getComputedStyle(el).borderTopWidth) + parseFloat(getComputedStyle(el).borderBottomWidth) > 0
+    const padX = frame ? 6 : bare ? 10 : 0
+    const padY = frame ? 6 : bare && !edged(item) && !edged(item.parentElement) ? 5 : 0
+    const outer = item.getBoundingClientRect()
+    const box = !bare ? outer : { left: outer.left, top: outer.top, right: outer.right - parseFloat(style.paddingRight), bottom: outer.bottom - parseFloat(style.paddingBottom) }
+    const dot = frame ? null : item.querySelector('[data-dot]')?.getBoundingClientRect() ?? null
+    const edge = host.getBoundingClientRect()
+    const x = edge.left + host.clientLeft - host.scrollLeft
+    const y = edge.top + host.clientTop - host.scrollTop
+    const left = Math.min(box.left, dot?.left ?? box.left) - x - padX
+    const top = Math.min(box.top, dot?.top ?? box.top) - y - padY
+    const right = Math.max(box.right, dot?.right ?? box.right) - x + padX
+    const bottom = Math.max(box.bottom, dot?.bottom ?? box.bottom) - y + padY
+    const clips = hostStyle.overflowX !== 'visible' || hostStyle.overflowY !== 'visible'
+    /* the highlight may reach past its group, but then it must not count into what the group scrolls */
+    if (!state.lit) state.bleed = clips ? 0 : Math.ceil(Math.max(0, -left, -top, right - host.clientWidth, bottom - host.clientHeight))
+    const bleed = state.bleed
+    const width = (clips ? host.scrollWidth : host.clientWidth) + bleed * 2
+    const height = (clips ? host.scrollHeight : host.clientHeight) + bleed * 2
+    const radius = (parseFloat(style.borderTopLeftRadius) || 6) + (frame ? 6 : 0)
+    const clip = (shrink) => `inset(${(top + bleed + shrink).toFixed(1)}px ${(width - right - bleed + shrink).toFixed(1)}px ${(height - bottom - bleed + shrink).toFixed(1)}px ${(left + bleed + shrink).toFixed(1)}px round ${radius}px)`
+    const set = (name, value) => host.style.setProperty(name, value)
+    set('--m-g-x', `${-bleed}px`)
+    set('--m-g-y', `${-bleed}px`)
+    set('--m-g-w', `${width}px`)
+    set('--m-g-h', `${height}px`)
+    if (frame) set('--m-g-tint', 'var(--m-tint)')
+    else if (colour !== null) set('--m-g-tint', colour)
+    else host.style.removeProperty('--m-g-tint')
+    /* a long trip does not overshoot: a frame that misses its card by 20px reads as a mistake */
+    set('--m-g-ease', state.lit && Math.hypot(left - state.left, top - state.top) > 160 ? 'var(--m-out)' : 'var(--m-glide-spring)')
+    state.left = left
+    state.top = top
+    if (!state.lit) {
+      /* it opens where it is, from a little smaller, instead of flying in from its last place */
+      set('--m-g-ms', '0ms')
+      set('--m-g-clip', clip(6))
+      void host.offsetWidth
+      state.lit = true
+    }
+    set('--m-g-ms', '500ms')
+    set('--m-g-clip', clip(0))
+    set('--m-g-on', '1')
+  }
+  function leave () {
+    if (over === null) return
+    const { host } = over
+    const state = glides.get(host)
+    over = null
+    if (state === undefined) return
+    /* long enough to cross the gap to the next item, so the highlight travels instead of blinking */
+    state.timer = setTimeout(() => {
+      state.lit = false
+      host.style.setProperty('--m-g-on', '0')
+    }, 140)
+  }
+  hush = leave
+
+  /* buttons: the hover colour the page wrote opens from where the pointer came in.
+     What a button looks like at rest is noted while the pointer is elsewhere. */
+  const pressable = 'a, button, [role="button"]'
+  const rested = new WeakMap()
+  function note (button) {
+    if (button.matches(':hover')) return
+    const style = getComputedStyle(button)
+    const had = rested.get(button)
+    const filled = button.classList.contains('m-fill')
+    rested.set(button, { colour: style.backgroundColor, plain: filled ? had?.plain ?? true : style.backgroundImage === 'none', own: filled ? had?.own ?? 'all 0s' : style.transition || 'all 0s' })
+  }
+  function fill (button, event) {
+    const rest = rested.get(button)
+    const mine = rest !== undefined && rest.plain && !button.matches(idle) && !button.classList.contains('m-glide-item')
+    const [colour] = mine ? hoverColour(button, 'm-fill', false) : [null]
+    if (colour === null || clear(colour) || colour === rest.colour) {
+      button.classList.remove('m-fill')
+      return
+    }
+    const box = button.getBoundingClientRect()
+    const x = Math.max(0, Math.min(box.width, event.clientX - box.left))
+    const y = Math.max(0, Math.min(box.height, event.clientY - box.top))
+    button.style.setProperty('--m-own', rest.own)
+    button.style.setProperty('--m-rest', rest.colour)
+    button.style.setProperty('--m-fill', colour)
+    button.style.setProperty('--m-fx', `${(x - button.clientLeft).toFixed(1)}px`)
+    button.style.setProperty('--m-fy', `${(y - button.clientTop).toFixed(1)}px`)
+    button.style.setProperty('--m-fr-max', `${Math.ceil(Math.hypot(Math.max(x, box.width - x), Math.max(y, box.height - y))) + 2}px`)
+    button.classList.add('m-fill')
+  }
+  /* it closes toward the point where the pointer left */
+  function drain (button, event) {
+    const box = button.getBoundingClientRect()
+    button.style.setProperty('--m-fx', `${(Math.max(0, Math.min(box.width, event.clientX - box.left)) - button.clientLeft).toFixed(1)}px`)
+    button.style.setProperty('--m-fy', `${(Math.max(0, Math.min(box.height, event.clientY - box.top)) - button.clientTop).toFixed(1)}px`)
+  }
+
+  /* everything is judged once before the pointer gets there, and again when the page adds to itself */
+  scanners.push((find) => {
+    if (pointerOff()) return
+    const items = find('tbody > tr, nav a, nav button, [role="tab"], [role="menuitem"], summary, li[data-arrive]')
+    for (const group of find('[data-glide]')) {
+      const within = group.dataset.glide
+      if (within === 'off') continue
+      try { items.push(...(within !== '' ? all(within, group) : group.matches('table, tbody') ? all('tbody > tr', group) : group.children)) } catch { /* not a selector */ }
+    }
+    for (const el of items.slice(0, 600)) {
+      const found = itemAt(el)
+      if (found !== null && found.item === el) mark(el, judge(found))
+    }
+    for (const button of find(pressable).slice(0, 400)) note(button)
+  })
+
+  document.addEventListener('pointerover', (event) => {
+    if (event.pointerType === 'touch' || pointerOff() || !(event.target instanceof Element)) return
+    const found = itemAt(event.target)
+    if (found?.item !== over?.item) {
+      leave()
+      const verdict = found === null ? null : judge(found)
+      if (mark(found?.item, verdict)) {
+        place(found.item, verdict)
+        over = { item: found.item, host: verdict.host }
+      }
+    }
+    const button = event.target.closest(pressable)
+    if (button !== null && !(event.relatedTarget instanceof Node && button.contains(event.relatedTarget))) fill(button, event)
+  })
+  document.addEventListener('pointerout', (event) => {
+    if (!(event.target instanceof Element)) return
+    const to = event.relatedTarget
+    if (over !== null && !(to instanceof Node && over.item.contains(to))) leave()
+    const button = event.target.closest(pressable)
+    if (button === null || (to instanceof Node && button.contains(to))) return
+    if (button.classList.contains('m-fill')) drain(button, event)
+    /* the pointer has gone: what the button shows now is its resting look, whatever changed meanwhile */
+    requestAnimationFrame(() => note(button))
+  })
+  addEventListener('resize', () => {
+    if (over === null) return
+    const { host } = over
+    leave()
+    clearTimeout(glides.get(host).timer)
+    glides.get(host).lit = false
+    host.style.setProperty('--m-g-on', '0')
+  })
+
+  /* the dot on a data-draw chart follows the pointer along the line */
   const chartHead = new Map()
   function followChart (svg, x) {
     const line = svg.querySelector('[data-line]') ?? svg.querySelector('path, polyline')
@@ -590,50 +795,15 @@
     head.style.opacity = '1'
     head.style.transform = `translate(${box.left - hold.left + (point.x - view.x) / view.width * box.width}px, ${box.top - hold.top + (point.y - view.y) / view.height * box.height}px)`
   }
-  let arrivedAt = null
-  function arrive (el) {
-    if (el.closest('.m-wait:not(.m-in)') !== null) return
-    if (root.dataset.recount !== 'off') {
-      all('[data-count]', el).forEach(countUp)
-      if (el.matches('[data-count]')) countUp(el)
-    }
-    for (const bar of all('[data-fill] > i', el)) bar.animate({ transform: ['scaleX(0)', 'none'] }, { duration: 800, easing: out })
-    for (const pop of all('[data-pop]', el)) pop.animate({ transform: ['scale(0.7)', 'none'] }, { duration: 420, easing: spring })
-    for (const dot of all('[data-dot]', el)) dot.animate({ transform: ['scale(0.5)', 'scale(2)', 'none'] }, { duration: 520, easing: spring })
-  }
-  const stage = '[data-arrive], [data-count], [data-fill], [data-sweep], tr'
-
   addEventListener('pointermove', (event) => {
-    /* data-pointer="off" on <html>: an app people work in keeps still under the cursor */
-    if (event.pointerType === 'touch' || root.dataset.pointer === 'off') return
-    pointerX = event.clientX
-    pointerY = event.clientY
-    stir()
-    const under = event.target instanceof Element ? event.target : null
-    const landed = under?.closest(stage) ?? null
-    if (landed !== arrivedAt) {
-      arrivedAt = landed
-      if (landed !== null) arrive(landed)
-    }
-    const rail = under?.closest('[data-rail]') ?? null
-    const was = railHeld?.rail
-    railHeld = rail === null ? null : { rail, y: pointerY }
-    if (rail !== null) rail.mPlace()
-    else if (was !== undefined) was.mPlace()
-    const chart = under?.closest('svg[data-draw]') ?? null
-    if (chart !== null) followChart(chart, pointerX)
+    if (event.pointerType === 'touch' || pointerOff()) return
+    const chart = event.target instanceof Element ? event.target.closest('svg[data-draw]') : null
+    if (chart !== null) followChart(chart, event.clientX)
     for (const [svg, head] of chartHead) {
       if (svg !== chart) head.style.opacity = '0'
       if (!svg.isConnected) { head.remove(); chartHead.delete(svg) }
     }
   }, { passive: true })
-  root.addEventListener('pointerleave', () => {
-    pointerX = -9999
-    pointerY = -9999
-    arrivedAt = null
-    if (railHeld !== null) { const { rail } = railHeld; railHeld = null; rail.mPlace() }
-    stir()
-  })
 
   boot()
   queueScroll()

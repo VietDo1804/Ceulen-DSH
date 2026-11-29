@@ -36,7 +36,6 @@ motion:
   m-arrive: 700ms
   m-gap: 70ms
   m-surface: "{colors.card}"
-  html: data-recount="off" data-pointer="off"
 ---
 
 ## Overview
@@ -79,12 +78,12 @@ after their row. Totals must add up: the strip equals the sum of the rows.
 
 32px over 700ms, 70ms apart. KPIs count once, the cash line draws with its
 peak label landing as it passes, ageing bars fill, rows arrive, stamps pop.
-`data-recount="off"` on `<html>`.
 
-The pointer does not stir the page (`data-pointer="off"` on `<html>`): people work here for hours. Hover and focus states stay.
+Under the pointer nothing moves: one highlight travels between the nav items and between the table rows, and a button fills from where the pointer came in. The kit does both from your own `:hover` colours.
 
 ## Do / Don't
 
+- DO draw the cash chart and the KPI trends with the kit (`<figure data-chart>`, `data-spark`); never write a path by hand.
 - DO make every total match its rows and every bar match its amount.
 - DO keep numbers in the mono face, right-aligned.
 - DON'T use soft shadows or pastel dashboards; the rule does the separating.

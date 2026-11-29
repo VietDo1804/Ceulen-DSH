@@ -1,5 +1,6 @@
 import { readFile, stat } from 'node:fs/promises'
 import { dirname, join, resolve as resolvePath } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import type { AgentLike, PluginContext, ToolContent, ToolRunContext } from '../../core/types.js'
 import { readText } from '../../core/fsx.js'
 import { isModuleEnabled, loadSettingsSync, updateSettings, type UxMode } from '../../core/settings.js'
@@ -8,7 +9,7 @@ import { logLine } from '../../core/log.js'
 import { audit, extractTokens, type AuditPair, type AuditResult } from '../../vendor/ceulen/ux/audit.js'
 import { saveScreenshot } from '../web/capture.js'
 import { contrastFixLine, nearestToken } from './fix.js'
-import { formatRuntimeReport, runRuntimeAudit, type RuntimeAudit } from './review.js'
+import { formatRuntimeReport, hoverMoveMessage, hoverMoves, runRuntimeAudit, type RuntimeAudit } from './review.js'
 import { AutoLevels, KEEP_TEXT, OFF_TEXT, UX_LEVEL_CONTEXT, userTextOf, type AutoLevel } from './auto.js'
 import { KIT_MARK, registerKitTool } from './kit.js'
 
@@ -87,6 +88,21 @@ export async function pageCss(html: string, folder: string): Promise<string> {
   }
   if (parts.length === 0) throw new Error('This HTML page has no <style> block and no local stylesheet to audit. Pass the stylesheet as `path`, or use `url` for the runtime audit.')
   return parts.join('\n')
+}
+
+/**
+ * The CSS of a page opened from a file, for the checks that read rules and not
+ * pixels. A page on a server has no folder to read, so the caller falls back
+ * to the stylesheet it was handed.
+ */
+export async function sheetOfPage(url: string): Promise<string | undefined> {
+  if (!url.startsWith('file:')) return undefined
+  try {
+    const file = fileURLToPath(url)
+    return await pageCss(await readFile(file, 'utf8'), dirname(file))
+  } catch {
+    return undefined
+  }
 }
 
 /** A call carries a stylesheet when it names `path`, `css`, or `pairs`. */
@@ -260,14 +276,14 @@ async function designDriftLine(css: string, stylesheet: string | undefined, cwd:
 const INSTRUCTIONS: Record<'lite' | 'strict', string> = {
   lite: `UX MODE ACTIVE — level: lite. This request makes new UI or an HTML page a person will read, so how it looks matters.
 1. Call \`ux_kit\` first with the user's request, before any markup. It picks the design preset, writes DESIGN.md, tokens.css and the kit files, and returns the head to paste and a recipe for this kind of page. Follow that result.
-2. Colours are \`var(--name)\` from tokens.css, never a hex value. Do not retype or edit the kit files. A diagram is lines in \`<figure data-diagram><pre>\`, never hand-placed SVG.
+2. Colours are \`var(--name)\` from tokens.css, never a hex value. Do not retype or edit the kit files. A diagram is lines in \`<figure data-diagram><pre>\` and a chart is lines in \`<figure data-chart><pre>\`, never hand-placed SVG.
 3. Run \`ux_audit\` with \`url\` and \`path\`, look at the screenshots it returns, fix every finding and run it again. A PASS does not end the visual review.
 No decorative gradients, glassmorphism, giant hero type, or emoji-as-icon unless the existing design uses them.`,
   strict: `UX MODE ACTIVE — level: strict. Tokens only: every color, radius, spacing, shadow, and font size comes from an existing token; no raw hex outside the token file.
 Method, in order:
 1. Call \`ux_kit\` with the user's request before any markup. With no DESIGN.md it picks a preset and writes DESIGN.md, tokens.css and the kit files; an existing one is kept. Read all of DESIGN.md. A concept or redesign keeps its tokens, and its colour comes from the ones listed. "Premium", "colors", or "attractive" change nothing; only the words new identity, rebrand, or ignore DESIGN.md do. Never add a second DESIGN.md. The \`ux-design\` skill has the method.
 2. Before markup, state one line and add it to DESIGN.md: \`Direction: <concept> · type <display>+<body> · palette <hex> · signature <element> · motion <load> + <scroll>\`. A product with its own tokens gets those, never new ones. When a token changes, change DESIGN.md too.
-3. Build inside those tokens, as the \`ux_kit\` result says. Every interactive component defines hover, focus-visible, active, disabled, loading, empty, and error states. A static page is unfinished: mark it up with the motion kit's attributes and never retype the kit; it brings the reduced-motion fallback. A diagram is lines in \`<figure data-diagram><pre>\`, never hand-placed SVG.
+3. Build inside those tokens, as the \`ux_kit\` result says. Every interactive component defines hover, focus-visible, active, disabled, loading, empty, and error states. A static page is unfinished: mark it up with the motion kit's attributes and never retype the kit; it brings the reduced-motion fallback. A diagram is lines in \`<figure data-diagram><pre>\`, a chart lines in \`<figure data-chart><pre>\`: never hand-placed SVG.
 4. Run ux_audit on the stylesheet (path) and the rendered page (url). It returns two screenshots when the route accepts images — look at them: hierarchy, dead zones, clipped text, overflow. A PASS does not end the visual review. Once motion is built, add \`motion: true\`.
 5. Fix every finding, then repeat before claiming UI work done.
 No AI-slop tells: no purple-blue gradient, glass cards, emoji icons, centered hero for app UI, or oversized rounded cards. Preserve the product's existing visual language.`,
@@ -346,17 +362,28 @@ export function apply(ctx: PluginContext): void {
       const url = runtimeUrlOf(args)
       const images: unknown[] = []
       let text = ''
+      let sheet: string | undefined
 
       if (hasStylesheet(args)) {
         const css = await resolveAuditCss(args, cwdOf(exec))
         const result = audit({ css, pairs: args.pairs ?? [] })
         text = formatStylesheetReport(result, { tokens: extractTokens(css), contrastOnly: css.trim() === '' })
-        if (css.trim() !== '') text += await designDriftLine(css, args.path, cwdOf(exec))
+        if (css.trim() !== '') {
+          sheet = css
+          text += await designDriftLine(css, args.path, cwdOf(exec))
+          // With a `url` the same rules are reported as a runtime finding, once.
+          const lifted = url === undefined ? hoverMoves(css) : []
+          if (lifted.length > 0) {
+            const { message, detail } = hoverMoveMessage(lifted)
+            text += `\nhover: ${message} (${detail}).`
+          }
+        }
       }
 
       if (url !== undefined) {
         const design = await readDesign(args.path, cwdOf(exec))
-        const runtime: RuntimeAudit = await runRuntimeAudit({ url, cwd: cwdOf(exec), viewports: args.viewports, motion: args.motion === true, design, signal: exec.signal })
+        const css = await sheetOfPage(url) ?? sheet
+        const runtime: RuntimeAudit = await runRuntimeAudit({ url, cwd: cwdOf(exec), viewports: args.viewports, motion: args.motion === true, design, ...(css === undefined ? {} : { css }), signal: exec.signal })
         const report = [formatRuntimeReport(runtime)]
         const captured = runtime.shots.length + (runtime.frames?.length ?? 0)
         const allowed = captured > 0 && await routeAcceptsImages(ctx, exec)

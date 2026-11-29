@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-recount="off" data-pointer="off">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -42,6 +42,14 @@
     --m-side: 32px;
     --m-arrive: 700ms;
     --m-gap: 70ms;
+    --k-bg: var(--desk);
+    --k-surface: var(--card);
+    --k-text: var(--ink);
+    --k-muted: var(--ink-muted);
+    --k-accent: var(--green);
+    --k-on-accent: var(--on-green);
+    --k-link: var(--green-text);
+    --k-rule: var(--track);
   }
   * { box-sizing: border-box; }
   fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
@@ -63,11 +71,15 @@
   .btn:hover { background: var(--ink); }
 
   .strip { display: grid; grid-template-columns: repeat(4, 1fr); background: var(--card); border: var(--rule); border-radius: var(--radius-md); margin-bottom: var(--space-5); }
-  .strip div { padding: var(--space-4) var(--space-5); }
+  .strip div { min-width: 0; padding: var(--space-4) var(--space-5); display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--space-3); align-items: end; }
+  .strip dt { grid-column: 1 / -1; }
+  .strip [data-spark] { color: var(--green-text); margin-bottom: 2px; }
+  .strip .bad [data-spark] { color: var(--overdue); }
+  figcaption { margin-top: var(--space-3); color: var(--ink-muted); font-size: 0.8125rem; }
   .strip div + div { border-left: var(--rule); }
   .strip dt { font: 500 0.75rem var(--mono); text-transform: uppercase; letter-spacing: 0.06em; color: var(--ink-muted); }
   .strip dd { margin: var(--space-1) 0 0; font: 600 1.75rem/1.1 var(--mono); font-variant-numeric: tabular-nums; }
-  .strip .bad { color: var(--overdue); }
+  .strip .bad dd { color: var(--overdue); }
 
   .grid2 { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: var(--space-5); margin-bottom: var(--space-5); }
   .panel { background: var(--card); border: var(--rule); border-radius: var(--radius-md); padding: var(--space-4) var(--space-5); min-width: 0; }
@@ -75,11 +87,6 @@
   .panel h2 { margin: 0 0 var(--space-3); font-size: 1rem; font-weight: 700; }
   .panel h2 span { color: var(--ink-muted); font-weight: 400; }
 
-  .chart svg { display: block; width: 100%; height: 200px; overflow: visible; }
-  .chart path { fill: none; stroke: var(--green); stroke-width: 2.5; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
-  .chart line { stroke: var(--track); stroke-width: 1; vector-effect: non-scaling-stroke; }
-  .chart [data-axis] { font: 500 0.75rem var(--mono); color: var(--ink-muted); height: 1.6em; }
-  .chart .peak { color: var(--green-text); font-weight: 600; }
 
   .aging { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-4); }
   .aging li { display: grid; grid-template-columns: 4.5rem minmax(0, 1fr) 5.5rem; gap: var(--space-3); align-items: center; }
@@ -113,6 +120,8 @@
     .book .hide-s { display: none; }
     .tabs button { min-height: 44px; }
   }
+  /* a trend needs room beside its number: below this width the number stands alone */
+  @media (max-width: 1100px) { .strip [data-spark] { display: none; } .strip div { display: block; } }
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
   }
@@ -127,22 +136,32 @@
   </header>
 
   <dl class="strip" data-load>
-    <div><dt>Outstanding</dt><dd>$<span data-count>48,250</span></dd></div>
-    <div><dt>Overdue</dt><dd class="bad">$<span data-count>12,400</span></dd></div>
-    <div><dt>Paid this month</dt><dd>$<span data-count>31,900</span></dd></div>
-    <div><dt>Days to pay</dt><dd><span data-count>18</span></dd></div>
+    <div><dt>Outstanding</dt><dd>$<span data-count>48,250</span></dd><span data-spark="52, 55, 51, 54, 50, 49, 48.25" role="img" aria-label="Outstanding, 7 weeks, falling"></span></div>
+    <div class="bad"><dt>Overdue</dt><dd>$<span data-count>12,400</span></dd><span data-spark="6.1, 6.1, 8.4, 9.0, 9.0, 12.4, 12.4" role="img" aria-label="Overdue, 7 weeks, rising"></span></div>
+    <div><dt>Paid this month</dt><dd>$<span data-count>31,900</span></dd><span data-spark="4.2, 9.6, 14.0, 19.8, 23.1, 27.5, 31.9" role="img" aria-label="Paid this month, running total"></span></div>
+    <div><dt>Days to pay</dt><dd><span data-count>18</span></dd><span data-spark="24, 23, 21, 22, 20, 19, 18" role="img" aria-label="Days to pay, 7 weeks, shorter"></span></div>
   </dl>
 
   <div class="grid2">
     <section class="panel chart" data-load>
       <h2>Cash in <span>· 12 weeks, $109,200</span></h2>
-      <div data-axis><span class="peak" data-time="12">$13.2k</span></div>
-      <svg data-draw data-start="1" data-end="12" viewBox="0 0 1000 200" preserveAspectRatio="none" role="img" aria-labelledby="cash-title">
-        <title id="cash-title">Cash in per week for 12 weeks, highest in week 12 at 13,200 dollars</title>
-        <line x1="0" x2="1000" y1="200" y2="200"/>
-        <path data-line d="M0.0,120.3 L90.9,95.9 L181.8,130.6 L272.7,74.0 L363.6,107.4 L454.5,52.1 L545.5,111.3 L636.4,86.9 L727.3,40.6 L818.2,83.0 L909.1,63.7 L1000.0,30.3"/>
-      </svg>
-      <div data-axis><span data-time="1">W1</span><span data-time="4">W4</span><span data-time="8">W8</span><span data-time="12">W12</span></div>
+      <figure data-chart="area" data-height="230">
+        <pre>
+W1: $7.2k
+W2: $7.4k
+W3: $6.6k
+W4: $8.6k
+W5: $7.8k
+W6: $10.8k
+W7: $7.6k
+W8: $9.0k
+W9: $11.6k
+W10: $9.2k
+W11: $10.2k
+W12: $13.2k
+        </pre>
+        <figcaption>Cash received per week, in US dollars.</figcaption>
+      </figure>
     </section>
     <section class="panel" data-load>
       <h2>Ageing</h2>
@@ -180,6 +199,6 @@
     <p data-filter-empty hidden>No invoices with this status.</p>
   </section>
 </main>
-<script src="motion.js"></script>
+<script src="motion.js"></script><script src="chart.js"></script>
 </body>
 </html>

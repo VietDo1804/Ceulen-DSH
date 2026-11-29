@@ -1,11 +1,11 @@
 <!doctype html>
-<html lang="en" data-recount="off" data-pointer="off">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Pipeline — Q4</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400..700&family=Roboto+Mono:wght@400..600&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400..700&family=Manrope:wght@500..800&family=Roboto+Mono:wght@400..600&display=swap">
 <style>
   :root {
     --desk: #F1F3F6;
@@ -13,9 +13,13 @@
     --raise: #E7EBF1;
     --text: #161B26;
     --text-muted: #525B6B;
-    --cobalt: #2440B0;
-    --on-cobalt: #F7F9FF;
-    --cobalt-soft: #E3E8F8;
+    --ink: #141A2B;
+    --ink-raise: #252E47;
+    --on-ink: #EEF1F8;
+    --ink-muted: #C9D0DE;
+    --brand: #2440B0;
+    --on-brand: #F7F9FF;
+    --brand-soft: #E3E8F8;
     --won: #135A37;
     --won-soft: #E3F1E8;
     --lost: #8A1E12;
@@ -32,98 +36,150 @@
     --space-4: 16px;
     --space-5: 24px;
     --space-6: 32px;
+    --display: "Manrope", "Inter", system-ui, sans-serif;
     --sans: "Inter", system-ui, sans-serif;
     --mono: "Roboto Mono", ui-monospace, monospace;
     --dur-fast: 140ms;
     --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
-    --m-accent: var(--cobalt);
-    --m-surface: var(--cobalt-soft);
+    --m-accent: var(--brand);
+    --m-surface: var(--brand-soft);
     --m-rise: 32px;
     --m-arrive: 680ms;
     --m-gap: 60ms;
+    --k-bg: var(--desk);
+    --k-surface: var(--panel);
+    --k-text: var(--text);
+    --k-muted: var(--text-muted);
+    --k-accent: var(--brand);
+    --k-on-accent: var(--on-brand);
+    --k-link: var(--brand);
+    --k-rule: var(--rule);
   }
   * { box-sizing: border-box; }
   fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
   body { margin: 0; background: var(--desk); color: var(--text); font: 400 0.9375rem/1.45 var(--sans); }
-  a { color: var(--cobalt); }
-  :focus-visible { outline: 2px solid var(--cobalt); outline-offset: 2px; }
+  a { color: var(--brand); }
+  :focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+  .side :focus-visible, .focus :focus-visible { outline-color: var(--on-ink); }
   button:disabled, a[aria-disabled="true"] { opacity: 0.5; cursor: not-allowed; }
   .num { font-variant-numeric: tabular-nums; }
 
-  .app { display: grid; grid-template-columns: 220px minmax(0, 1fr); min-height: 100vh; }
-  .side { background: var(--panel); padding: var(--space-5) var(--space-4); display: flex; flex-direction: column; gap: var(--space-1); }
-  .brand { font-weight: 700; font-size: 1.125rem; padding: 0 var(--space-3) var(--space-5); }
-  .side a { display: flex; align-items: center; justify-content: space-between; min-height: 40px; padding: 0 var(--space-3); border-radius: var(--radius-sm); color: var(--text); text-decoration: none; font-weight: 500; transition: background-color var(--dur-fast) var(--ease-out); }
-  .side a:hover { background: var(--desk); }
-  .side a[aria-current="page"] { background: var(--cobalt-soft); color: var(--cobalt); font-weight: 600; }
-  .side .me { margin-top: auto; color: var(--text-muted); padding: var(--space-3); }
+  .app { display: grid; grid-template-columns: 232px minmax(0, 1fr); min-height: 100vh; }
+
+  /* the shell: the one dark surface */
+  .side { background: var(--ink); color: var(--on-ink); padding: var(--space-5) var(--space-3); display: flex; flex-direction: column; gap: var(--space-1); }
+  .brand { display: flex; align-items: center; gap: var(--space-3); font: 800 1.0625rem var(--display); letter-spacing: -0.01em; padding: 0 var(--space-3) var(--space-5); }
+  .brand i { width: 28px; height: 28px; border-radius: var(--radius-sm); background: var(--brand); display: grid; place-items: center; font-style: normal; color: var(--on-brand); font-size: 0.9375rem; }
+  .side a { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); min-height: 40px; padding: 0 var(--space-3); border-radius: var(--radius-sm); color: var(--ink-muted); text-decoration: none; font-weight: 500; transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out); }
+  .side a:hover { background: var(--ink-raise); color: var(--on-ink); }
+  .side a[aria-current="page"] { background: var(--ink-raise); color: var(--on-ink); font-weight: 600; box-shadow: inset 3px 0 0 var(--on-ink); }
+  .side a .num { font-size: 0.8125rem; font-weight: 600; }
+  .side h2 { margin: var(--space-5) 0 var(--space-1); padding: 0 var(--space-3); font: 600 0.8125rem var(--sans); color: var(--ink-muted); }
+  .me { margin-top: auto; display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3); }
+  .me b { display: block; font-weight: 600; }
+  .me span { color: var(--ink-muted); font-size: 0.8125rem; }
+  .mono { flex: none; width: 32px; height: 32px; border-radius: var(--radius-sm); display: grid; place-items: center; background: var(--raise); color: var(--text); font: 700 0.75rem var(--sans); }
+  .me .mono { background: var(--ink-raise); color: var(--on-ink); }
 
   main { padding: var(--space-5) var(--space-6) var(--space-6); min-width: 0; }
-  .bar { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); flex-wrap: wrap; margin-bottom: var(--space-5); }
-  .bar h1 { margin: 0; font-size: 1.75rem; font-weight: 700; letter-spacing: -0.02em; }
-  .bar h1 span { color: var(--text-muted); font-weight: 500; }
+  .bar { display: flex; align-items: flex-end; justify-content: space-between; gap: var(--space-4); flex-wrap: wrap; margin-bottom: var(--space-5); }
+  .bar h1 { margin: 0; font: 800 1.875rem/1.36 var(--display); letter-spacing: -0.025em; }
+  .bar p { margin: 0; color: var(--text-muted); }
   .btn {
-    display: inline-flex; align-items: center; min-height: 40px; padding: 0 var(--space-4); border-radius: var(--radius-sm); border: 0;
-    background: var(--cobalt); color: var(--on-cobalt); font: 600 0.9375rem var(--sans); cursor: pointer; text-decoration: none;
+    display: inline-flex; align-items: center; justify-content: center; min-height: 40px; padding: 0 var(--space-4); border-radius: var(--radius-sm); border: 0;
+    background: var(--brand); color: var(--on-brand); font: 600 0.9375rem var(--sans); cursor: pointer; text-decoration: none;
     transition: background-color var(--dur-fast) var(--ease-out);
   }
   .btn:hover { background: var(--text); }
+  .btn:active { transform: translateY(1px); }
 
-  .kpis { display: grid; grid-template-columns: repeat(4, 1fr); background: var(--panel); border-radius: var(--radius-md); margin-bottom: var(--space-4); }
-  .kpis div { padding: var(--space-4) var(--space-5); }
+  /* KPI strip: one panel, four cells, each with what changed and a trend */
+  .kpis { display: grid; grid-template-columns: repeat(4, 1fr); background: var(--panel); border-radius: var(--radius-md); margin: 0 0 var(--space-4); }
+  .kpis div { min-width: 0; padding: var(--space-4) var(--space-5); display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--space-3); align-items: end; }
   .kpis div + div { box-shadow: inset 1px 0 0 var(--rule); }
-  .kpis dt { color: var(--text-muted); font-size: 0.875rem; }
-  .kpis dd { margin: var(--space-1) 0 0; font: 600 1.875rem/1.1 var(--sans); letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
-  .kpis small { display: block; margin-top: var(--space-1); font-size: 0.8125rem; color: var(--won); font-weight: 600; }
+  .kpis dt { grid-column: 1 / -1; color: var(--text-muted); font-size: 0.875rem; }
+  .kpis dd { margin: var(--space-1) 0 0; font: 700 2rem/1.15 var(--display); letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
+  .kpis small { grid-column: 1 / -1; margin-top: var(--space-2); font-size: 0.8125rem; color: var(--text-muted); }
+  .delta { display: inline-block; margin-right: var(--space-1); padding: 1px var(--space-2); border-radius: var(--radius-pill); font-weight: 700; font-size: 0.75rem; background: var(--won-soft); color: var(--won); font-variant-numeric: tabular-nums; }
+  .delta.down { background: var(--lost-soft); color: var(--lost); }
+  .kpis .falling [data-spark] { color: var(--lost); }
 
   .grid2 { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: var(--space-4); align-items: start; }
-  .panel { background: var(--panel); border-radius: var(--radius-md); padding: var(--space-4) var(--space-5); }
-  .deals-panel { margin-top: var(--space-4); overflow-x: auto; }
-  .panel h2 { margin: 0 0 var(--space-4); font-size: 1rem; font-weight: 600; }
+  .stack { display: grid; gap: var(--space-4); min-width: 0; }
+  .panel { background: var(--panel); border-radius: var(--radius-md); padding: var(--space-4) var(--space-5) var(--space-5); min-width: 0; }
+  .panel > header { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; margin-bottom: var(--space-4); }
+  .panel h2 { margin: 0; font: 700 1.0625rem/1.36 var(--display); letter-spacing: -0.01em; }
+  .panel > header p, figcaption { margin: 0; color: var(--text-muted); font-size: 0.8125rem; }
+  figcaption { margin-top: var(--space-3); }
 
-  .funnel { list-style: none; margin: 0 0 var(--space-4); padding: 0; display: grid; gap: var(--space-3); }
+  /* the one tile on the accent: the thing that needs you today */
+  .focus { background: var(--brand); color: var(--on-brand); border-radius: var(--radius-md); padding: var(--space-5); }
+  .focus strong { display: block; font: 800 3rem/1 var(--display); letter-spacing: -0.04em; font-variant-numeric: tabular-nums; }
+  .focus h2 { margin: var(--space-2) 0 var(--space-4); font: 700 1.0625rem/1.36 var(--display); }
+  .focus ul { list-style: none; margin: 0 0 var(--space-4); padding: 0; }
+  .focus li { display: flex; justify-content: space-between; gap: var(--space-3); padding: var(--space-2) 0; border-top: 1px solid color-mix(in srgb, var(--on-brand) 28%, transparent); }
+  .focus .btn { width: 100%; background: var(--on-brand); color: var(--brand); }
+  .focus .btn:hover { background: var(--brand-soft); }
+
+  .funnel { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-3); }
   .funnel li { display: grid; grid-template-columns: 7rem minmax(0, 1fr) 3rem 5rem; gap: var(--space-4); align-items: center; }
   .funnel [data-fill] { height: 14px; border-radius: var(--radius-sm); }
   .funnel .num { text-align: right; }
+  .funnel .num:last-child { font-weight: 600; }
 
   .tools { display: flex; justify-content: space-between; align-items: center; gap: var(--space-3); flex-wrap: wrap; margin-bottom: var(--space-3); }
   .seg { display: flex; gap: var(--space-1); background: var(--desk); padding: var(--space-1); border-radius: var(--radius-sm); flex-wrap: wrap; }
   .seg button { min-height: 36px; min-width: 44px; padding: 0 var(--space-3); border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text); font: 500 0.875rem var(--sans); cursor: pointer; }
-  .seg button[aria-pressed="true"] { color: var(--cobalt); font-weight: 600; }
+  .seg button:hover { color: var(--brand); }
+  .seg button[aria-pressed="true"] { color: var(--brand); font-weight: 600; }
   .tools p { margin: 0; color: var(--text-muted); font-size: 0.875rem; }
 
+  .deals-panel { overflow-x: auto; }
   .deals { width: 100%; border-collapse: collapse; }
   .deals th { text-align: left; font-size: 0.8125rem; font-weight: 600; color: var(--text-muted); padding: var(--space-2) var(--space-3); box-shadow: inset 0 -1px 0 var(--rule); }
   .deals td { padding: var(--space-3); box-shadow: inset 0 -1px 0 var(--rule); vertical-align: middle; }
-  .deals tr td:first-child { font-weight: 600; }
+  .deals tbody tr { transition: background-color var(--dur-fast) var(--ease-out); }
+  .deals tbody tr:hover { background: var(--desk); }
+  .acct { display: flex; align-items: center; gap: var(--space-3); font-weight: 600; }
   .deals .who { color: var(--text-muted); }
   .deals td.num, .deals th.r { text-align: right; }
+  .deals td.num { font-weight: 600; }
   .stage { display: inline-block; font-size: 0.75rem; font-weight: 700; padding: 2px var(--space-2); border-radius: var(--radius-pill); background: var(--raise); color: var(--text); white-space: nowrap; }
   .stage.won { background: var(--won-soft); color: var(--won); }
   .stage.lost { background: var(--lost-soft); color: var(--lost); }
   .stage.risk { background: var(--risk-soft); color: var(--risk); }
+  [data-filter-empty] { margin: var(--space-4) 0 0; color: var(--text-muted); }
 
   .feed ol { list-style: none; margin: 0; padding: 0 0 0 var(--space-5); position: relative; }
   .feed li { position: relative; padding-bottom: var(--space-4); }
-  .feed .dot { position: absolute; left: calc(var(--space-5) * -1 - 4px); top: 6px; width: 9px; height: 9px; border-radius: var(--radius-pill); background: var(--cobalt); }
+  .feed li:last-child { padding-bottom: 0; }
+  .feed .dot { position: absolute; left: calc(var(--space-5) * -1 - 4px); top: 6px; width: 9px; height: 9px; border-radius: var(--radius-pill); background: var(--brand); }
   .feed time { display: block; font: 500 0.8125rem var(--mono); color: var(--text-muted); }
   .feed p { margin: 2px 0 0; }
 
-  @media (max-width: 1100px) { .grid2 { grid-template-columns: minmax(0, 1fr); } }
-  @media (max-width: 760px) {
-    .app { grid-template-columns: 1fr; }
-    .side { flex-direction: row; flex-wrap: wrap; align-items: center; padding: var(--space-3) var(--space-4); }
-    .side a { min-height: 44px; }
-    .brand { padding: 0 var(--space-3) 0 0; }
-    .side .me { display: none; }
-    main { padding: var(--space-4); }
+  @media (min-width: 1101px) { .grid2 > .stack:last-child { position: sticky; top: var(--space-4); } }
+  @media (max-width: 1100px) {
+    .grid2 { grid-template-columns: minmax(0, 1fr); }
     .kpis { grid-template-columns: 1fr 1fr; }
     .kpis div:nth-child(3) { box-shadow: inset 0 1px 0 var(--rule); }
     .kpis div:nth-child(4) { box-shadow: inset 1px 1px 0 var(--rule); }
+  }
+  @media (max-width: 760px) {
+    /* the sidebar becomes a top bar and takes only the height it needs */
+    .app { grid-template-columns: minmax(0, 1fr); min-height: 0; }
+    .side { flex-direction: row; flex-wrap: wrap; align-items: center; padding: var(--space-3) var(--space-4); }
+    .side a { min-height: 44px; }
+    .side a[aria-current="page"] { box-shadow: inset 0 -3px 0 var(--on-ink); }
+    .brand { padding: 0; margin-right: auto; flex-basis: 100%; }
+    .side h2, .side .team, .me, .side a:not([aria-current]) .num { display: none; }
+    main { padding: var(--space-4); }
+    .kpis div { padding: var(--space-4); }
+    .kpis [data-spark] { display: none; }
     .seg button, .btn { min-height: 44px; }
+    .panel { padding: var(--space-4); }
     .funnel li { grid-template-columns: 6rem minmax(0, 1fr) 4.5rem; }
     .funnel li .n { display: none; }
-    .deals .hide-s { display: none; }
+    .deals .hide-s, .acct .mono { display: none; }
   }
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
@@ -134,32 +190,60 @@
 <body id="top">
 <div class="app">
   <nav class="side" aria-label="Main">
-    <div class="brand">Northwind CRM</div>
+    <div class="brand"><i aria-hidden="true">N</i>Northwind</div>
     <a href="#top" aria-current="page">Pipeline <span class="num">93</span></a>
-    <a href="#top">Accounts</a>
-    <a href="#top">Activities</a>
+    <a href="#top">Accounts <span class="num">412</span></a>
+    <a href="#top">Activities <span class="num">5</span></a>
     <a href="#top">Reports</a>
-    <div class="me">Linh Tran · Sales</div>
+    <h2>Teams</h2>
+    <a class="team" href="#top">Enterprise</a>
+    <a class="team" href="#top">Mid-market</a>
+    <div class="me"><span class="mono" aria-hidden="true">LT</span><div><b>Linh Tran</b><span>Sales, Hanoi</span></div></div>
   </nav>
 
   <main>
     <div class="bar">
-      <h1 data-words>Q4 pipeline <span>· 93 open deals</span></h1>
+      <div>
+        <h1 data-words>Q4 pipeline</h1>
+        <p data-load>93 open deals, 31 days left in the quarter</p>
+      </div>
       <a class="btn" href="#top" data-load>New deal</a>
     </div>
 
-    <dl class="kpis" data-load>
-      <div><dt>Open pipeline</dt><dd>$<span data-count>2.84</span>M</dd><small>+$310k this week</small></div>
-      <div><dt>Weighted</dt><dd>$<span data-count>1.12</span>M</dd></div>
-      <div><dt>Win rate, 90 days</dt><dd><span data-count>31</span>%</dd></div>
-      <div><dt>Average cycle</dt><dd><span data-count>46</span> d</dd></div>
+    <dl class="kpis" data-load data-glide>
+      <div><dt>Open pipeline</dt><dd>$<span data-count>2.84</span>M</dd><span data-spark="1.9, 2.1, 2.0, 2.3, 2.2, 2.5, 2.4, 2.84" role="img" aria-label="Open pipeline, 8 weeks, rising"></span><small><span class="delta">+$310k</span> this week</small></div>
+      <div><dt>Weighted</dt><dd>$<span data-count>1.12</span>M</dd><span data-spark="0.8, 0.84, 0.9, 0.88, 0.97, 1.02, 1.06, 1.12" role="img" aria-label="Weighted pipeline, 8 weeks, rising"></span><small><span class="delta">+$60k</span> this week</small></div>
+      <div class="falling"><dt>Win rate, 90 days</dt><dd><span data-count>31</span>%</dd><span data-spark="36, 35, 35, 34, 33, 33, 32, 31" role="img" aria-label="Win rate, 8 weeks, falling"></span><small><span class="delta down">−2 pts</span> since Oct</small></div>
+      <div><dt>Average cycle</dt><dd><span data-count>46</span> d</dd><span data-spark="52, 51, 49, 50, 48, 47, 47, 46" role="img" aria-label="Average cycle, 8 weeks, shorter"></span><small><span class="delta">−6 d</span> since Oct</small></div>
     </dl>
 
     <div class="grid2">
-      <div>
+      <div class="stack">
         <section class="panel" data-load>
-          <h2>By stage</h2>
-          <ol class="funnel">
+          <header><h2>Open pipeline</h2><p>12 weeks, against the quarter goal</p></header>
+          <figure data-chart="area" data-height="220">
+            <pre>
+Sep 8: $1.62M
+Sep 15: $1.70M
+Sep 22: $1.84M
+Sep 29: $1.90M
+Oct 6: $2.10M
+Oct 13: $2.02M
+Oct 20: $2.31M
+Oct 27: $2.24M
+Nov 3: $2.50M
+Nov 10: $2.41M
+Nov 17: $2.53M
+Nov 24: $2.84M
+target: $2.60M | Quarter goal
+            </pre>
+            <figcaption>Open pipeline at the end of each week, in US dollars.</figcaption>
+          </figure>
+        </section>
+
+        <section class="panel" data-arrive>
+          <header><h2>By stage</h2><p>93 deals, $2.84M</p></header>
+          <ol class="funnel" data-glide>
             <li><span>Prospect</span><div data-fill="1"></div><span class="num n">42</span><span class="num">$1.10M</span></li>
             <li><span>Qualified</span><div data-fill="0.78"></div><span class="num n">27</span><span class="num">$0.86M</span></li>
             <li><span>Proposal</span><div data-fill="0.49"></div><span class="num n">14</span><span class="num">$0.54M</span></li>
@@ -180,33 +264,46 @@
           <table class="deals">
             <thead><tr><th>Account</th><th class="hide-s">Owner</th><th>Stage</th><th class="hide-s">Next step</th><th class="r">Value</th></tr></thead>
             <tbody data-filter-list>
-              <tr data-type="negotiation" data-arrive><td>Halden Logistics</td><td class="who hide-s">Linh Tran</td><td><span class="stage">Negotiation</span></td><td class="hide-s">Legal review, Thu</td><td class="num">$184,000</td></tr>
-              <tr data-type="negotiation" data-arrive><td>Brightwater Clinics</td><td class="who hide-s">Minh Pham</td><td><span class="stage risk">At risk</span></td><td class="hide-s">No reply in 12 days</td><td class="num">$96,500</td></tr>
-              <tr data-type="proposal" data-arrive><td>Oakline Foods</td><td class="who hide-s">Linh Tran</td><td><span class="stage">Proposal</span></td><td class="hide-s">Send pricing v2</td><td class="num">$72,000</td></tr>
-              <tr data-type="proposal" data-arrive><td>Kestrel Energy</td><td class="who hide-s">Huy Nguyen</td><td><span class="stage">Proposal</span></td><td class="hide-s">Demo for CFO, Mon</td><td class="num">$140,000</td></tr>
-              <tr data-type="closed" data-arrive><td>Sato Retail</td><td class="who hide-s">Minh Pham</td><td><span class="stage won">Won</span></td><td class="hide-s">Kick-off booked</td><td class="num">$58,200</td></tr>
-              <tr data-type="proposal" data-arrive><td>Larch &amp; Co</td><td class="who hide-s">Huy Nguyen</td><td><span class="stage risk">At risk</span></td><td class="hide-s">Budget moved to Q1</td><td class="num">$41,000</td></tr>
-              <tr data-type="closed" data-arrive><td>Meridian Labs</td><td class="who hide-s">Linh Tran</td><td><span class="stage lost">Lost</span></td><td class="hide-s">Chose incumbent</td><td class="num">$66,000</td></tr>
-              <tr data-type="negotiation" data-arrive><td>Fernhill Schools</td><td class="who hide-s">Huy Nguyen</td><td><span class="stage">Negotiation</span></td><td class="hide-s">Final terms, Fri</td><td class="num">$52,300</td></tr>
+              <tr data-type="negotiation" data-arrive><td><span class="acct"><span class="mono" aria-hidden="true">HL</span>Halden Logistics</span></td><td class="who hide-s">Linh Tran</td><td><span class="stage">Negotiation</span></td><td class="hide-s">Legal review, Thu</td><td class="num">$184,000</td></tr>
+              <tr data-type="negotiation" data-arrive><td><span class="acct"><span class="mono" aria-hidden="true">BC</span>Brightwater Clinics</span></td><td class="who hide-s">Minh Pham</td><td><span class="stage risk">At risk</span></td><td class="hide-s">No reply in 12 days</td><td class="num">$96,500</td></tr>
+              <tr data-type="proposal" data-arrive><td><span class="acct"><span class="mono" aria-hidden="true">OF</span>Oakline Foods</span></td><td class="who hide-s">Linh Tran</td><td><span class="stage">Proposal</span></td><td class="hide-s">Send pricing v2</td><td class="num">$72,000</td></tr>
+              <tr data-type="proposal" data-arrive><td><span class="acct"><span class="mono" aria-hidden="true">KE</span>Kestrel Energy</span></td><td class="who hide-s">Huy Nguyen</td><td><span class="stage">Proposal</span></td><td class="hide-s">Demo for CFO, Mon</td><td class="num">$140,000</td></tr>
+              <tr data-type="closed" data-arrive><td><span class="acct"><span class="mono" aria-hidden="true">SR</span>Sato Retail</span></td><td class="who hide-s">Minh Pham</td><td><span class="stage won">Won</span></td><td class="hide-s">Kick-off booked</td><td class="num">$58,200</td></tr>
+              <tr data-type="proposal" data-arrive><td><span class="acct"><span class="mono" aria-hidden="true">LC</span>Larch &amp; Co</span></td><td class="who hide-s">Huy Nguyen</td><td><span class="stage risk">At risk</span></td><td class="hide-s">Budget moved to Q1</td><td class="num">$41,000</td></tr>
+              <tr data-type="closed" data-arrive><td><span class="acct"><span class="mono" aria-hidden="true">ML</span>Meridian Labs</span></td><td class="who hide-s">Linh Tran</td><td><span class="stage lost">Lost</span></td><td class="hide-s">Chose incumbent</td><td class="num">$66,000</td></tr>
+              <tr data-type="negotiation" data-arrive><td><span class="acct"><span class="mono" aria-hidden="true">FS</span>Fernhill Schools</span></td><td class="who hide-s">Huy Nguyen</td><td><span class="stage">Negotiation</span></td><td class="hide-s">Final terms, Fri</td><td class="num">$52,300</td></tr>
             </tbody>
           </table>
-          <p data-filter-empty hidden>No deals in this stage.</p>
+          <p data-filter-empty hidden>No deals in this stage. Choose All to see every deal.</p>
         </section>
       </div>
 
-      <aside class="panel feed" data-arrive="right">
-        <h2>Today</h2>
-        <ol data-rail>
-          <li data-arrive><span class="dot" data-dot></span><time>16:40</time><p>Sato Retail signed, $58,200.</p></li>
-          <li data-arrive><span class="dot" data-dot></span><time>15:05</time><p>Kestrel Energy moved to Proposal.</p></li>
-          <li data-arrive><span class="dot" data-dot></span><time>13:20</time><p>Call with Halden Logistics, 34 min.</p></li>
-          <li data-arrive><span class="dot" data-dot></span><time>11:00</time><p>Brightwater Clinics flagged at risk.</p></li>
-          <li data-arrive><span class="dot" data-dot></span><time>09:15</time><p>Meridian Labs marked lost.</p></li>
-        </ol>
-      </aside>
+      <div class="stack">
+        <section class="focus" data-load aria-labelledby="focus-title">
+          <strong class="num"><span data-count>3</span></strong>
+          <h2 id="focus-title">deals have had no reply for 10 days</h2>
+          <ul>
+            <li><span>Brightwater Clinics</span><span class="num">12 d</span></li>
+            <li><span>Larch &amp; Co</span><span class="num">11 d</span></li>
+            <li><span>Tidewell Freight</span><span class="num">10 d</span></li>
+          </ul>
+          <a class="btn" href="#top">Review these deals</a>
+        </section>
+
+        <aside class="panel feed" data-arrive="right">
+          <header><h2>Today</h2><p>5 updates</p></header>
+          <ol data-rail>
+            <li data-arrive><span class="dot" data-dot></span><time>16:40</time><p>Sato Retail signed, $58,200.</p></li>
+            <li data-arrive><span class="dot" data-dot></span><time>15:05</time><p>Kestrel Energy moved to Proposal.</p></li>
+            <li data-arrive><span class="dot" data-dot></span><time>13:20</time><p>Call with Halden Logistics, 34 min.</p></li>
+            <li data-arrive><span class="dot" data-dot></span><time>11:00</time><p>Brightwater Clinics flagged at risk.</p></li>
+            <li data-arrive><span class="dot" data-dot></span><time>09:15</time><p>Meridian Labs marked lost.</p></li>
+          </ol>
+        </aside>
+      </div>
     </div>
   </main>
 </div>
-<script src="motion.js"></script>
+<script src="motion.js"></script><script src="chart.js"></script>
 </body>
 </html>

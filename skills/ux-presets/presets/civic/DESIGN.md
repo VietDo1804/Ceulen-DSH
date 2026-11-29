@@ -32,7 +32,6 @@ motion:
   m-arrive: 680ms
   m-gap: 70ms
   m-surface: "{colors.panel}"
-  html: data-pointer="off"
 ---
 
 ## Overview
@@ -80,7 +79,7 @@ the summary lands with the page, fields arrive in order, the error message pops
 once, the step rail draws to the current step, fees count. Nothing moves while
 someone types.
 
-The pointer does not stir the page (`data-pointer="off"` on `<html>`): people work here for hours. Hover and focus states stay.
+Under the pointer nothing moves: one highlight travels between the nav items and between the table rows, and a button fills from where the pointer came in. The kit does both from your own `:hover` colours.
 
 ## Do / Don't
 

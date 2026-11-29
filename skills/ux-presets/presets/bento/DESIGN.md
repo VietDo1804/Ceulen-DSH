@@ -29,7 +29,6 @@ motion:
   m-rise: 32px
   m-arrive: 720ms
   m-gap: 80ms
-  html: data-pointer="off"
 ---
 
 ## Overview
@@ -73,10 +72,11 @@ Tiles load in reading order, 32px over 720ms, 80ms apart. Numbers count, the
 chart draws with its peak landing as the line passes, bars fill. The live dot
 pulses. Override a bar's colour with `--m-tint` on the bar, not `--m-accent`.
 
-The pointer does not stir the page (`data-pointer="off"` on `<html>`): people work here for hours. Hover and focus states stay.
+Under the pointer nothing moves: one highlight travels between the nav items and between the table rows, and a button fills from where the pointer came in. The kit does both from your own `:hover` colours.
 
 ## Do / Don't
 
+- DO draw the main chart with the kit (`<figure data-chart="area">`) and name its peak with a `mark:` line.
 - DO vary tile spans and keep one night and one ember tile.
 - DO put `data-fill` on the track element itself, with no child.
 - DON'T add borders, shadows or gradients to tiles.

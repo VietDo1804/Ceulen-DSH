@@ -67,8 +67,7 @@ rows with an age badge. FAQ as outlined `<details>`.
 
 The confetti: four shapes in the preset's colours, inside
 `<figure class="deco" aria-hidden="true">` with its own `overflow: hidden`,
-each with a different `data-parallax` rate so they drift apart as you scroll
-and lean towards the pointer.
+each with a different `data-parallax` rate so they drift apart as you scroll.
 
 ## Motion character
 

@@ -848,10 +848,21 @@ Ask for a page, a screen or an explainer in plain words. With `/ux auto` (or
 { "request": "explain how codemode works as an HTML file" }
 ```
 
-`ux_kit` makes no model call. It picks one of 17 design presets from the words
+`ux_kit` makes no model call. It picks one of 18 design presets from the words
 of the request (`explain` → `explainer`, `inventory` → `pipeline-desk`,
-`pricing` → `swiss`; the table is `skills/ux-presets/presets.json`), then writes
-into the folder:
+`pricing` or `landing page` → `launch`; the table is
+`skills/ux-presets/presets.json`). The request is read for two things apart:
+what it is about, and what is being built. "A landing page for a dental clinic"
+is about a clinic, whose preset is a booking screen, but it asks for a page, so
+it gets the page preset and the result names the row that was passed over.
+
+The three presets that serve most requests (`launch`, `pipeline-desk`, `swiss`)
+come in several palettes: the same token names, layout and type in other
+colours, each held to the same contrast and runtime checks as the preset's own.
+A colour word in the request picks one (`in green`, `tông xanh lá`), otherwise
+the subject does: a developer tool gets petrol with a lime note, a clinic pine,
+an invoicing product blue, a café brick red. `preset: "launch/tide"` names one
+outright. `ux_kit` then writes into the folder:
 
 | File | What it is |
 |---|---|
@@ -859,7 +870,8 @@ into the folder:
 | `tokens.css` | every colour, radius, space and font as a CSS variable. The page's own CSS uses `var(--name)` only |
 | `base.css` | focus ring, disabled controls, 44px touch targets, reduced-motion fallback |
 | `motion.js`, `motion.css` | motion driven by attributes: `data-words`, `data-arrive`, `data-count`, `data-fill`, `data-rail`… |
-| `diagram.js` | for a page to read: a block diagram written as lines and laid out by the kit |
+| `chart.js` | a chart written as lines of data: line, area, columns, bars, donut, stack, and a small trend line beside a number |
+| `diagram.js` | for a page to read or a page that presents: a block diagram written as lines and laid out by the kit |
 
 Its result gives the `<head>` to paste, a short recipe for this kind of page and
 the `ux_audit` call to run next. A diagram is never placed by hand:
@@ -881,6 +893,54 @@ step: User, Router | A prompt arrives and the router reads it.
 The kit draws it left to right on a wide screen and top to bottom on a phone,
 animates it when the reader reaches it, and adds Back/Next for the `step:`
 lines. `ux_audit` reports a `diagram` finding when a line does not parse.
+
+A chart is written the same way, as data, with no coordinates:
+
+```html
+<figure data-chart="area">
+  <pre>
+Mon: 12
+Tue: 18
+Wed: 15
+target: 16 | Daily goal
+  </pre>
+  <figcaption>Orders per day</figcaption>
+</figure>
+
+<p>$2.84M <span data-spark="2.1, 2.3, 2.2, 2.5, 2.84"></span></p>
+```
+
+The recipe in the tool's result depends on the kind of page. A screen people
+work in gets a shell, a KPI strip with trends, one chart, the table and a side
+column, with colour spent on the shell and on one tile. A page that presents
+gets at least six sections, each laid out differently, and a visual that shows
+the product itself: the `launch` preset puts the real screen, built in HTML, in
+a window on a full-width band.
+
+`ux_audit` also reports an empty band (a stretch of the page where nothing
+renders, such as a sidebar that kept its desktop height on a phone) and large
+text that sits on other text.
+
+A chart that draws can still say the wrong thing, and the audit reports it as
+`chart-fit` with the type to use instead: a donut whose parts are not one whole
+(one part, or percentages that do not add up to 100), a fourth series in a
+colour already used, more than twelve columns, a line of two points. The kit
+itself refuses lines it could only draw wrong, such as an `accent:` that is not
+one of the labels.
+
+Forms get two checks. A submit button that starts disabled is
+`submit-disabled`: it cannot be asked what is missing. And for a form that
+validates itself (`novalidate`), the audit presses submit with the required
+fields still empty and reports `form-errors` when the page answers with a red
+border and no words, or with words tied to no field. The press sends nothing:
+network calls are replaced first, and it happens in the audit's last page load.
+
+Under the pointer nothing moves. One highlight travels between the items of a
+group (the links of a nav, the rows of a table, a `data-arrive` list, a set of
+`<details>` questions, or the children of anything marked `data-glide`), and a
+button's hover colour fills from the point where the pointer came in. Both use
+the page's own `:hover` colours and add no element to the page. A `:hover` rule
+that lifts, grows or tilts what it is on is reported as `hover-move`.
 
 For one file to send or read offline:
 

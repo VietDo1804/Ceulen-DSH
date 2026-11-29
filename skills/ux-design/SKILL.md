@@ -83,12 +83,15 @@ punctuation kit, and the taste rules are in
 or palette; the direction line is the required output.
 
 **Motion is part of the design.** Every page ships a load moment, items that
-arrive as they scroll in, soft state changes, a response to the pointer, and a
+arrive as they scroll in, soft state changes, hover that changes colour and never
+position (the kit makes it travel between items and fill buttons), and a
 reduced-motion fallback. `ux_kit` copies the kit (`motion.js`, `motion.css`,
 `base.css`) next to the page; mark the page up with its attributes: see
 [references/motion.md](references/motion.md). Read all of it before writing CSS.
 A block or flow diagram is written as lines for `kit/diagram.js`, never placed
-by hand: see [references/diagram.md](references/diagram.md).
+by hand: see [references/diagram.md](references/diagram.md). A chart is written
+as lines of data for `kit/chart.js`, never drawn as your own `<svg>`: see
+[references/chart.md](references/chart.md).
 
 ### Step 2 — Generate fast, converge early
 

@@ -11,8 +11,8 @@
     --paper: #F3F3EF;
     --ink: #121314;
     --ink-muted: #55575A;
-    --red: #BE2219;
-    --red-text: #A51C14;
+    --brand: #BE2219;
+    --brand-text: #A51C14;
     --rule: 2px solid var(--ink);
     --hair: 1px solid var(--ink);
     --space-1: 4px;
@@ -25,7 +25,7 @@
     --sans: "Inter Tight", Arial, sans-serif;
     --dur-fast: 150ms;
     --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
-    --m-accent: var(--red);
+    --m-accent: var(--brand);
     --m-surface: var(--paper);
     --m-rise: 32px;
     --m-side: 32px;
@@ -38,8 +38,8 @@
   body { margin: 0; background: var(--paper); color: var(--ink); font: 400 1.0625rem/1.5 var(--sans); }
   .speakers b, .count, [data-count] { font-variant-numeric: tabular-nums; }
   a { color: inherit; text-decoration-thickness: 2px; text-underline-offset: 4px; }
-  a:hover { color: var(--red-text); }
-  :focus-visible { outline: 3px solid var(--red); outline-offset: 2px; }
+  a:hover { color: var(--brand-text); }
+  :focus-visible { outline: 3px solid var(--brand); outline-offset: 2px; }
   button:disabled, a[aria-disabled="true"] { opacity: 0.45; cursor: not-allowed; }
   .grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); column-gap: var(--space-4); max-width: 1320px; margin: 0 auto; padding: 0 var(--space-4); }
 
@@ -47,18 +47,18 @@
   .top .mark { grid-column: span 3; font-weight: 800; font-size: 1.125rem; }
   .top nav { grid-column: 4 / span 6; display: flex; gap: var(--space-4); }
   .top nav a, .top .cta { display: inline-flex; align-items: center; min-height: 44px; text-decoration: none; font-weight: 600; }
-  .top .cta { grid-column: 10 / span 3; justify-self: end; white-space: nowrap; background: var(--red); color: var(--paper); padding: 0 var(--space-4); transition: background-color var(--dur-fast) var(--ease-out); }
+  .top .cta { grid-column: 10 / span 3; justify-self: end; white-space: nowrap; background: var(--brand); color: var(--paper); padding: 0 var(--space-4); transition: background-color var(--dur-fast) var(--ease-out); }
   .top .cta:hover { background: var(--ink); color: var(--paper); }
 
-  /* signature: the date numeral, red, bleeding off the right edge */
+  /* signature: the date numeral, in the brand colour, bleeding off the right edge. It has the last five columns to itself: the headline stops at column 7 */
   .hero { position: relative; padding: var(--space-6) 0 var(--space-6); }
   .deco { position: absolute; inset: 0; margin: 0; overflow: hidden; z-index: 0; pointer-events: none; }
   .numeral {
     position: absolute; right: -0.08em; top: -0.12em; margin: 0;
-    font-weight: 900; font-size: clamp(16rem, 42vw, 40rem); line-height: 0.8; letter-spacing: -0.06em; color: var(--red);
+    font-weight: 900; font-size: clamp(14rem, 36vw, 34rem); line-height: 0.8; letter-spacing: -0.06em; color: var(--brand);
   }
   .hero .grid { position: relative; z-index: 1; }
-  .hero h1 { grid-column: 1 / span 8; margin: var(--space-6) 0 0; font-weight: 800; font-size: clamp(3rem, 7.4vw, 7rem); line-height: 1.29; letter-spacing: -0.04em; }
+  .hero h1 { grid-column: 1 / span 7; margin: var(--space-6) 0 0; font-weight: 800; font-size: clamp(3rem, 6.2vw, 5.75rem); line-height: 1.29; letter-spacing: -0.04em; text-wrap: balance; }
   .facts { grid-column: 1 / span 7; display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--space-4); margin-top: var(--space-6); border-top: var(--rule); padding-top: var(--space-3); }
   .facts dt { color: var(--ink-muted); font-size: 0.9375rem; }
   .facts dd { margin: 0; font-weight: 700; font-size: 1.25rem; }
@@ -74,7 +74,7 @@
     min-height: 44px; padding: 0 var(--space-4); font: 600 1rem var(--sans); color: var(--ink); background: transparent;
     border: var(--rule); border-radius: 0; cursor: pointer; transition: color var(--dur-fast) var(--ease-out);
   }
-  .tracks button[aria-pressed="true"] { color: var(--red-text); border-color: var(--red); }
+  .tracks button[aria-pressed="true"] { color: var(--brand-text); border-color: var(--brand); }
   .count { color: var(--ink-muted); margin: 0 0 var(--space-3); }
 
   .program { list-style: none; margin: 0; padding: 0; border-top: var(--rule); }
@@ -82,16 +82,16 @@
   .program time { font-weight: 800; font-size: 1.25rem; }
   .program h3 { margin: 0; font-size: 1.25rem; font-weight: 700; letter-spacing: -0.01em; }
   .program .who { color: var(--ink-muted); }
-  .program .room { font-weight: 700; color: var(--red-text); text-align: right; }
+  .program .room { font-weight: 700; color: var(--brand-text); text-align: right; }
   .empty { color: var(--ink-muted); }
 
   .speakers { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, 1fr); column-gap: var(--space-4); }
   .speakers li { border-top: var(--rule); padding: var(--space-3) 0 var(--space-5); }
-  .speakers b { display: block; font-size: 3.5rem; font-weight: 900; line-height: 1; letter-spacing: -0.04em; color: var(--red); }
+  .speakers b { display: block; font-size: 3.5rem; font-weight: 900; line-height: 1; letter-spacing: -0.04em; color: var(--brand); }
   .speakers strong { display: block; font-size: 1.25rem; margin-top: var(--space-3); }
   .speakers span { color: var(--ink-muted); }
 
-  .band { margin-top: var(--space-7); background: var(--red); color: var(--paper); padding: var(--space-6) 0; font-size: 1.5rem; font-weight: 700; }
+  .band { margin-top: var(--space-7); background: var(--brand); color: var(--paper); padding: var(--space-6) 0; font-size: 1.5rem; font-weight: 700; }
   .band p { grid-column: 1 / span 8; margin: 0; font-size: clamp(2rem, 4.5vw, 4rem); font-weight: 800; line-height: 1.1; letter-spacing: -0.03em; }
   .band a { grid-column: 10 / span 3; align-self: end; justify-self: end; color: var(--paper); font-weight: 700; font-size: 1.375rem; display: inline-flex; min-height: 44px; align-items: center; }
   .band a:hover { color: var(--ink); }

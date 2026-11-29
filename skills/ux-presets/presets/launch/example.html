@@ -1,0 +1,361 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rota — the week's rota, done in ten minutes</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400..800&display=swap">
+<style>
+  :root {
+    --paper: #F4F3FA;
+    --sheet: #FDFCFF;
+    --ink: #1A1730;
+    --ink-muted: #56526B;
+    --mist: #CFCBE3;
+    --brand: #4534CC;
+    --on-brand: #F8F6FF;
+    --brand-soft: #E4E0FA;
+    --signal: #FFC94A;
+    --ok: #16603C;
+    --rule: #D9D6EA;
+    --radius-sm: 8px;
+    --radius-md: 14px;
+    --radius-pill: 999px;
+    --space-1: 4px;
+    --space-2: 8px;
+    --space-3: 16px;
+    --space-4: 24px;
+    --space-5: 40px;
+    --space-6: 72px;
+    --space-7: 112px;
+    --sans: "Hanken Grotesk", system-ui, sans-serif;
+    --dur-fast: 150ms;
+    --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+    --m-accent: var(--brand);
+    --m-surface: var(--brand-soft);
+    --m-rise: 36px;
+    --m-arrive: 720ms;
+    --m-gap: 80ms;
+    --k-bg: var(--paper);
+    --k-surface: var(--sheet);
+    --k-text: var(--ink);
+    --k-muted: var(--ink-muted);
+    --k-accent: var(--signal);
+    --k-on-accent: var(--ink);
+    --k-link: var(--brand);
+    --k-rule: var(--rule);
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--paper); color: var(--ink); font: 400 1.0625rem/1.55 var(--sans); }
+  a { color: var(--brand); text-underline-offset: 3px; }
+  h1, h2, h3, p, figure, dl, dd { margin: 0; }
+  :focus-visible { outline: 2px solid var(--brand); outline-offset: 3px; }
+  .stage :focus-visible, .close :focus-visible, footer :focus-visible, .plan.pick :focus-visible { outline-color: var(--signal); }
+  :disabled { opacity: 0.5; cursor: not-allowed; }
+  [aria-disabled="true"] { opacity: 0.5; cursor: not-allowed; }
+  .wrap { width: min(1120px, 100% - 2 * var(--space-4)); margin-inline: auto; }
+  .num { font-variant-numeric: tabular-nums; }
+
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; min-height: 48px; padding: 0 var(--space-4);
+    border-radius: var(--radius-sm); border: 0; background: var(--ink); color: var(--paper); font: 700 1rem var(--sans);
+    text-decoration: none; cursor: pointer; transition: background-color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
+  }
+  .btn:hover { background: var(--brand); }
+  .btn:active { transform: translateY(1px); }
+  .btn.signal { background: var(--signal); color: var(--ink); }
+  .btn.signal:hover { background: var(--paper); }
+  .btn.quiet { background: transparent; color: var(--ink); box-shadow: inset 0 0 0 1.5px var(--ink); }
+  .btn.quiet:hover { background: var(--brand-soft); }
+
+  .nav { display: flex; align-items: center; gap: var(--space-4); padding-block: var(--space-3); }
+  .logo { font-weight: 800; font-size: 1.25rem; letter-spacing: -0.03em; color: var(--ink); text-decoration: none; margin-right: auto; display: inline-flex; align-items: center; min-height: 44px; }
+  .logo i { display: inline-block; width: 12px; height: 12px; margin-right: var(--space-2); border-radius: 3px; background: var(--brand); }
+  .nav ul { display: flex; gap: var(--space-1); list-style: none; margin: 0; padding: 0; }
+  .nav li a { display: inline-flex; align-items: center; min-height: 44px; padding: 0 var(--space-3); color: var(--ink); font-weight: 600; text-decoration: none; border-radius: var(--radius-sm); transition: background-color var(--dur-fast) var(--ease-out); }
+  .nav li a:hover { background: var(--brand-soft); }
+  .nav .btn { min-height: 44px; }
+
+  /* hero: the promise, then the product itself on a stage */
+  .hero-top { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 4fr); gap: var(--space-5); align-items: end; padding-block: var(--space-6) var(--space-5); }
+  h1 { font-weight: 800; font-size: clamp(2.5rem, 5.8vw, 4.75rem); line-height: 1.08; letter-spacing: -0.045em; text-wrap: balance; }
+  .lede p { color: var(--ink-muted); margin-bottom: var(--space-4); }
+  .lede small { display: block; margin-top: var(--space-3); color: var(--ink-muted); font-size: 0.875rem; }
+  .stage { display: flow-root; background: var(--brand); margin-top: 120px; padding-bottom: var(--space-6); }
+  .window { position: relative; margin-top: -120px; background: var(--sheet); border: 1.5px solid var(--ink); border-radius: var(--radius-md); }
+  .window header { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3) var(--space-4); border-bottom: 1.5px solid var(--ink); font-weight: 700; }
+  .window header span { color: var(--ink-muted); font-weight: 500; }
+  .dots { display: flex; gap: 6px; }
+  .dots i { width: 10px; height: 10px; border-radius: var(--radius-pill); background: var(--rule); }
+  .note { position: absolute; top: -18px; right: var(--space-5); transform: rotate(-3deg); padding: var(--space-2) var(--space-3); border-radius: var(--radius-sm); background: var(--signal); color: var(--ink); font-weight: 700; font-size: 0.9375rem; border: 1.5px solid var(--ink); }
+  .rota { display: grid; grid-template-columns: 7.5rem repeat(7, minmax(0, 1fr)); gap: 6px; padding: var(--space-4); font-size: 0.875rem; }
+  .rota b { color: var(--ink-muted); font-weight: 600; padding-bottom: var(--space-1); }
+  .rota .who { display: flex; align-items: center; font-weight: 700; }
+  .rota span { display: flex; align-items: center; min-height: 44px; padding: 0 var(--space-2); border-radius: var(--radius-sm); font-variant-numeric: tabular-nums; }
+  .rota .am { background: var(--brand-soft); font-weight: 600; }
+  .rota .pm { background: var(--brand); color: var(--on-brand); font-weight: 600; }
+  .rota .swap { background: var(--signal); font-weight: 700; box-shadow: inset 0 0 0 1.5px var(--ink); }
+  .rota .open { box-shadow: inset 0 0 0 1.5px var(--rule); color: var(--ink-muted); }
+  .rota .off { color: var(--ink-muted); }
+  .cost { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--space-3); align-items: center; padding: var(--space-3) var(--space-4); border-top: 1.5px solid var(--ink); font-size: 0.9375rem; }
+  .cost [data-fill] { height: 10px; border-radius: var(--radius-pill); }
+  .cost b { font-variant-numeric: tabular-nums; }
+
+  /* proof: three numbers on rules, not three cards */
+  .proof { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); padding-block: var(--space-6); }
+  .proof div { padding: 0 var(--space-4); border-left: 1.5px solid var(--ink); }
+  .proof dt { order: 2; color: var(--ink-muted); max-width: 22ch; }
+  .proof div { display: flex; flex-direction: column; }
+  .proof dd { font-weight: 800; font-size: clamp(2.25rem, 4.4vw, 3.5rem); line-height: 1.08; letter-spacing: -0.04em; font-variant-numeric: tabular-nums; }
+
+  section h2 { font-weight: 800; font-size: clamp(1.875rem, 3.6vw, 2.75rem); line-height: 1.1; letter-spacing: -0.035em; max-width: 18ch; }
+  .does { padding-block: var(--space-5) var(--space-7); }
+  .part { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: var(--space-4); align-items: center; padding-block: var(--space-5); border-top: 1.5px solid var(--rule); }
+  .part:first-of-type { margin-top: var(--space-5); }
+  .part > div:first-child { grid-column: 1 / span 5; }
+  .part > .vignette, .part > figure { grid-column: 7 / -1; }
+  .part.flip > div:first-child { grid-column: 8 / -1; order: 2; }
+  .part.flip > .vignette { grid-column: 1 / span 6; }
+  .part h3 { font-weight: 800; font-size: 1.5rem; line-height: 1.2; letter-spacing: -0.02em; margin-bottom: var(--space-2); }
+  .part p { color: var(--ink-muted); max-width: 40ch; }
+  .vignette { background: var(--sheet); border: 1.5px solid var(--ink); border-radius: var(--radius-md); padding: var(--space-3) var(--space-4); }
+  .vignette ul { list-style: none; margin: 0; padding: 0; }
+  .vignette li { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-3) 0; }
+  .vignette li + li { border-top: 1px solid var(--rule); }
+  .vignette li b { font-weight: 700; }
+  .tag { padding: 2px var(--space-2); border-radius: var(--radius-pill); background: var(--brand-soft); color: var(--ink); font-size: 0.8125rem; font-weight: 700; white-space: nowrap; }
+  .tag.signal { background: var(--signal); }
+  .tag.ok { background: transparent; color: var(--ok); box-shadow: inset 0 0 0 1.5px var(--ok); }
+  .said { max-width: 30ch; padding: var(--space-3); border-radius: var(--radius-md); background: var(--brand-soft); margin-block: var(--space-2); }
+  .said.me { margin-left: auto; background: var(--ink); color: var(--paper); }
+  .said small { display: block; font-weight: 700; font-size: 0.8125rem; margin-bottom: 2px; }
+  figure.chart { background: var(--sheet); border: 1.5px solid var(--ink); border-radius: var(--radius-md); padding: var(--space-4); }
+  figcaption { margin-top: var(--space-3); color: var(--ink-muted); font-size: 0.875rem; }
+
+  .how { background: var(--sheet); padding-block: var(--space-6); border-block: 1.5px solid var(--ink); }
+  .how .wrap > div { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: var(--space-5); align-items: end; margin-bottom: var(--space-5); }
+  .how p { color: var(--ink-muted); max-width: 40ch; }
+
+  .plans { padding-block: var(--space-7) var(--space-6); }
+  .plan-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-3); margin-top: var(--space-5); align-items: stretch; }
+  .plan { display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-4); background: var(--sheet); border: 1.5px solid var(--ink); border-radius: var(--radius-md); }
+  .plan.pick { background: var(--ink); color: var(--paper); }
+  .plan h3 { font-size: 1.125rem; font-weight: 700; display: flex; justify-content: space-between; align-items: center; gap: var(--space-2); }
+  .plan strong { font-weight: 800; font-size: 3rem; line-height: 1.08; letter-spacing: -0.04em; font-variant-numeric: tabular-nums; }
+  .plan strong small { font-size: 1rem; font-weight: 500; letter-spacing: 0; color: var(--ink-muted); }
+  .plan.pick strong small, .plan.pick .for { color: var(--mist); }
+  .plan .for { color: var(--ink-muted); }
+  .plan ul { list-style: none; margin: 0 0 auto; padding: var(--space-3) 0 0; border-top: 1px solid var(--rule); display: grid; gap: var(--space-2); }
+  .plan li { padding-left: 1.5rem; position: relative; }
+  .plan li::before { content: ""; position: absolute; left: 2px; top: 0.5em; width: 10px; height: 6px; border-left: 2px solid var(--ok); border-bottom: 2px solid var(--ok); transform: rotate(-45deg); }
+  .plan.pick li::before { border-color: var(--signal); }
+  .plan .btn { margin-top: var(--space-3); }
+  .plan.pick .btn { background: var(--signal); color: var(--ink); }
+  .plan.pick .btn:hover { background: var(--paper); }
+
+  .asks { padding-block: var(--space-5) var(--space-7); }
+  .asks .wrap { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 8fr); gap: var(--space-5); align-items: start; }
+  details { border-top: 1.5px solid var(--ink); }
+  details:last-of-type { border-bottom: 1.5px solid var(--ink); }
+  summary { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); min-height: 60px; font-weight: 700; font-size: 1.125rem; cursor: pointer; list-style: none; }
+  summary::-webkit-details-marker { display: none; }
+  summary::after { content: "+"; font-weight: 500; font-size: 1.5rem; transition: transform var(--dur-fast) var(--ease-out); }
+  details[open] summary::after { transform: rotate(45deg); }
+  summary:hover { color: var(--brand); }
+  details p { color: var(--ink-muted); padding-bottom: var(--space-4); max-width: 60ch; }
+
+  .close { background: var(--brand); color: var(--on-brand); padding-block: var(--space-7); }
+  .close .wrap { display: flex; align-items: end; justify-content: space-between; gap: var(--space-5); flex-wrap: wrap; }
+  .close h2 { font-size: clamp(2.25rem, 5vw, 4rem); line-height: 1.08; max-width: 14ch; }
+  footer { background: var(--ink); color: var(--mist); padding-block: var(--space-5); font-size: 0.9375rem; }
+  footer .wrap { display: flex; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
+  footer a { color: var(--paper); display: inline-flex; align-items: center; min-height: 44px; }
+
+  @media (max-width: 900px) {
+    .hero-top, .how .wrap > div, .asks .wrap { grid-template-columns: minmax(0, 1fr); }
+    .how .wrap > div { gap: var(--space-3); }
+    .hero-top { padding-block: var(--space-5) var(--space-4); gap: var(--space-4); }
+    .nav ul { display: none; }
+    .rota { grid-template-columns: 5.5rem repeat(4, minmax(0, 1fr)); padding: var(--space-3); }
+    .rota .late { display: none; }
+    .note { position: static; transform: none; margin: var(--space-3) var(--space-3) 0; display: inline-block; }
+    .part > div:first-child, .part > .vignette, .part > figure, .part.flip > div:first-child, .part.flip > .vignette { grid-column: 1 / -1; order: 0; }
+    .plan-row { grid-template-columns: minmax(0, 1fr); }
+    .proof { grid-template-columns: minmax(0, 1fr); gap: var(--space-4); padding-block: var(--space-5); }
+    .does { padding-bottom: var(--space-6); }
+    .plans, .close { padding-block: var(--space-6); }
+    .asks { padding-bottom: var(--space-6); }
+  }
+  @media (max-width: 480px) {
+    .window header span, .cost span:first-child { display: none; }
+    .cost { grid-template-columns: minmax(0, 1fr) auto; }
+    .rota { gap: 4px; font-size: 0.8125rem; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+  }
+</style>
+<link rel="stylesheet" href="motion.css">
+</head>
+<body id="top">
+<nav class="nav wrap" aria-label="Main">
+  <a class="logo" href="#top"><i aria-hidden="true"></i>Rota</a>
+  <ul>
+    <li><a href="#does">What it does</a></li>
+    <li><a href="#how">How it works</a></li>
+    <li><a href="#plans">Pricing</a></li>
+  </ul>
+  <a class="btn" href="#plans">Start free</a>
+</nav>
+
+<main>
+  <header class="hero">
+    <div class="hero-top wrap">
+      <h1 data-words>The week's rota, done before the kettle boils.</h1>
+      <div class="lede" data-load>
+        <p>Rota fills next week from who is free, handles swaps without the group chat, and shows the wage bill before you publish.</p>
+        <a class="btn" href="#plans">Start free</a>
+        <small>Free for one shop. No card.</small>
+      </div>
+    </div>
+    <div class="stage">
+      <figure class="window wrap" data-load aria-label="A week in Rota: four people, seven days, one swap approved">
+        <header><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>Harbour Street Café <span>Week 48, 24 to 30 November</span></header>
+        <p class="note">Swap approved: Mai and Jonas, Thursday</p>
+        <div class="rota">
+          <b></b><b>Mon</b><b>Tue</b><b>Wed</b><b>Thu</b><b class="late">Fri</b><b class="late">Sat</b><b class="late">Sun</b>
+          <span class="who">Mai</span><span class="am">7–15</span><span class="am">7–15</span><span class="off">Off</span><span class="swap">12–20</span><span class="am late">7–15</span><span class="off late">Off</span><span class="off late">Off</span>
+          <span class="who">Jonas</span><span class="pm">12–20</span><span class="off">Off</span><span class="pm">12–20</span><span class="swap">7–15</span><span class="pm late">12–20</span><span class="pm late">10–18</span><span class="off late">Off</span>
+          <span class="who">Priya</span><span class="off">Off</span><span class="pm">12–20</span><span class="am">7–15</span><span class="off">Off</span><span class="off late">Off</span><span class="am late">8–16</span><span class="am late">9–15</span>
+          <span class="who">Tomás</span><span class="am">7–12</span><span class="open">Open</span><span class="off">Off</span><span class="am">7–12</span><span class="am late">7–12</span><span class="off late">Off</span><span class="pm late">11–17</span>
+        </div>
+        <div class="cost"><span>Wages this week</span><div data-fill="0.95"></div><b>$2,960 of $3,100</b></div>
+      </figure>
+    </div>
+  </header>
+
+  <dl class="proof wrap">
+    <div data-arrive><dd><span data-count>4,200</span></dd><dt>shops and cafés plan their week in Rota</dt></div>
+    <div data-arrive><dd><span data-count>10</span> min</dd><dt>median time from a blank week to a published one</dt></div>
+    <div data-arrive><dd><span data-count>96</span>%</dd><dt>of shifts are filled on the first draft</dt></div>
+  </dl>
+
+  <section class="does" id="does">
+    <div class="wrap">
+      <h2>Three jobs it takes off your Sunday night.</h2>
+
+      <div class="part" data-arrive>
+        <div><h3>It drafts the week from who is free</h3><p>Everyone sets their hours once. Rota fills each shift with someone who can work it and leaves open only what it could not cover.</p></div>
+        <div class="vignette">
+          <ul>
+            <li><b>Mai</b><span class="tag">Mornings, Mon to Fri</span></li>
+            <li><b>Jonas</b><span class="tag">Afternoons, 30 h at most</span></li>
+            <li><b>Priya</b><span class="tag">Weekends and Tuesday</span></li>
+            <li><b>Tuesday 12–20</b><span class="tag signal">Open: nobody is free</span></li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="part flip" data-arrive>
+        <div><h3>Swaps happen without you</h3><p>Two people agree, you tap once. The rota, the wage bill and both phones update together.</p></div>
+        <div class="vignette">
+          <p class="said"><small>Mai</small>Can anyone take my Thursday morning? Dentist.</p>
+          <p class="said me"><small>Jonas</small>I can. I'll swap you my 12–20.</p>
+          <ul><li><b>Thursday swap</b><span class="tag ok">Approved by Linh</span></li></ul>
+        </div>
+      </div>
+
+      <div class="part" data-arrive>
+        <div><h3>You see the wage bill before you publish</h3><p>Each day's cost sits against the budget you set, so the expensive Saturday shows on Wednesday, not on payday.</p></div>
+        <figure class="chart" data-chart="columns" data-height="220">
+          <pre>
+Mon: $410
+Tue: $380
+Wed: $395
+Thu: $420
+Fri: $455
+Sat: $560
+Sun: $340
+accent: Sat
+target: $443 | Daily budget
+          </pre>
+          <figcaption>Wages per day in week 48, in US dollars.</figcaption>
+        </figure>
+      </div>
+    </div>
+  </section>
+
+  <section class="how" id="how">
+    <div class="wrap">
+      <div><h2>One rota, and everyone reads the same one.</h2><p>No screenshots, no reprinted sheets. A change made anywhere is the rota everywhere.</p></div>
+      <figure data-diagram data-arrive>
+        <pre>
+Manager -> Rota: budget
+Team -> Rota: free hours
+Rota -> Phones: shifts
+Rota -> Payroll: timesheet
+Rota :: drafts the week
+Phones :: everyone's own shifts
+accent: Rota
+        </pre>
+        <figcaption>What goes into the rota, and what it sends out.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section class="plans" id="plans">
+    <div class="wrap">
+      <h2>Free for one shop. Fair for more.</h2>
+      <div class="plan-row" data-glide>
+        <article class="plan" data-arrive>
+          <h3>Corner</h3>
+          <strong>$0</strong>
+          <p class="for">One shop, up to 8 people.</p>
+          <ul><li>Weekly rota and swaps</li><li>Phone app for the team</li><li>Wage bill per week</li></ul>
+          <a class="btn quiet" href="#top">Start free</a>
+        </article>
+        <article class="plan pick" data-arrive>
+          <h3>High street <span class="tag signal">Most shops pick this</span></h3>
+          <strong>$29 <small>per shop, per month</small></strong>
+          <p class="for">Any number of people.</p>
+          <ul><li>Everything in Corner</li><li>Drafts the week for you</li><li>Budget per day, with warnings</li><li>Payroll export</li></ul>
+          <a class="btn" href="#top">Try it for 30 days</a>
+        </article>
+        <article class="plan" data-arrive>
+          <h3>Group</h3>
+          <strong>$19 <small>per shop, from 5 shops</small></strong>
+          <p class="for">One team across many shops.</p>
+          <ul><li>Everything in High street</li><li>People shared between shops</li><li>One wage bill for the group</li></ul>
+          <a class="btn quiet" href="#top">Talk to us</a>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="asks">
+    <div class="wrap">
+      <h2>Before you ask.</h2>
+      <div>
+        <details data-arrive><summary>Does my team need to install anything?</summary><p>No. They get a link by text message and see their shifts in the browser. The app is there for people who want reminders.</p></details>
+        <details data-arrive><summary>What happens when nobody can cover a shift?</summary><p>Rota leaves it marked Open, tells you which day, and lists who is closest to their hours limit so you can ask the right person.</p></details>
+        <details data-arrive><summary>Can I keep my payroll provider?</summary><p>Yes. Hours export as a spreadsheet, or straight to Xero, Gusto and Visma.</p></details>
+        <details data-arrive><summary>What if I stop paying?</summary><p>You drop to Corner. Your past rotas stay readable and export at any time.</p></details>
+      </div>
+    </div>
+  </section>
+
+  <section class="close">
+    <div class="wrap">
+      <h2 data-arrive>Next week's rota is ten minutes away.</h2>
+      <a class="btn signal" href="#plans" data-arrive>Start free</a>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap"><span>Rota is a fictional product used to show the Launch preset.</span><a href="#top">Back to top</a></div>
+</footer>
+<script src="motion.js"></script><script src="chart.js"></script><script src="diagram.js"></script>
+</body>
+</html>

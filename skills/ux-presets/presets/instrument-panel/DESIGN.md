@@ -36,7 +36,6 @@ motion:
   m-arrive: 700ms
   m-gap: 70ms
   m-surface: "{colors.well}"
-  html: data-recount="off" data-pointer="off"
 ---
 
 ## Overview
@@ -78,14 +77,15 @@ pulsing lamp in the headline that matches the system state.
 
 ## Motion character
 
-32px over 700ms, 70ms apart. Numbers count once (`data-recount="off"`), the
+32px over 700ms, 70ms apart. Numbers count once, the
 series draws, lamps pop after their rows, the incident rail draws, the headline
 lamp pulses slowly.
 
-The pointer does not stir the page (`data-pointer="off"` on `<html>`): people work here for hours. Hover and focus states stay.
+Under the pointer nothing moves: one highlight travels between the nav items and between the table rows, and a button fills from where the pointer came in. The kit does both from your own `:hover` colours.
 
 ## Do / Don't
 
+- DO draw the live chart with the kit (`<figure data-chart="line">`), with a `mark:` line for each moment of the incident, in **warn**.
 - DO keep one teal series; extra series step down in opacity, never new hues.
 - DO mark spans of time with two hairlines, not a filled block.
 - DON'T add glow, neon borders, or gradients.

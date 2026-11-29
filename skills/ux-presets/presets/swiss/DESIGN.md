@@ -5,8 +5,8 @@ colors:
   paper: "#F3F3EF"
   ink: "#121314"
   ink-muted: "#55575A"
-  red: "#BE2219"
-  red-text: "#A51C14"
+  brand: "#BE2219"
+  brand-text: "#A51C14"
 typography:
   display: { fontFamily: Inter Tight, fontWeight: 800, letterSpacing: "-0.04em", lineHeight: 1.29 }
   numeral: { fontFamily: Inter Tight, fontWeight: 900, letterSpacing: "-0.06em" }
@@ -15,9 +15,9 @@ rounded: { all: 0px }
 spacing: { 1: 4px, 2: 8px, 3: 16px, 4: 24px, 5: 32px, 6: 48px, 7: 112px }
 rules: { structural: "2px solid {colors.ink}", hairline: "1px solid {colors.ink}" }
 components:
-  button: { backgroundColor: "{colors.red}", textColor: "{colors.paper}", rounded: 0px, minHeight: 44px }
+  button: { backgroundColor: "{colors.brand}", textColor: "{colors.paper}", rounded: 0px, minHeight: 44px }
   button-hover: { backgroundColor: "{colors.ink}" }
-  filter: { border: "2px solid {colors.ink}", pressed: "{colors.red-text} text, {colors.red} border" }
+  filter: { border: "2px solid {colors.ink}", pressed: "{colors.brand-text} text, {colors.brand} border" }
   row: { borderBottom: "1px solid {colors.ink}", columns: "time | title | person | place" }
 motion:
   m-rise: 32px
@@ -31,7 +31,7 @@ motion:
 ## Overview
 
 The Zürich school poster and the railway timetable: a strict twelve-column grid,
-flush-left type, one red, and nothing decorative. Hierarchy comes from size and
+flush-left type, one colour, and nothing decorative. Hierarchy comes from size and
 position only.
 
 Use for: events, conferences, schedules, architecture and design studios,
@@ -41,8 +41,8 @@ Not for: playful consumer brands, children, anything that wants warmth.
 ## Colors
 
 - **paper** is the only background. **ink** draws text and rules.
-- **red** is for blocks, the signature numeral, and buttons. Paper text on red.
-- **red-text** is the red for small text on paper (rooms, prices, hover).
+- **brand** is for blocks, the signature numeral, and buttons. Paper text on brand.
+- **brand-text** is the brand for small text on paper (rooms, prices, hover).
 - No other colour. No tints, no shadows.
 
 ## Typography
@@ -59,15 +59,18 @@ person · place) split by 1px ink hairlines, with a 2px ink rule on top.
 
 ## Signature
 
-One huge numeral from the subject (a date, a year, an edition), in red, at least
-40% of the viewport wide, bleeding off the right edge behind the headline.
+One huge numeral from the subject (a date, a year, an edition), in brand, about a
+third of the viewport wide, bleeding off the right edge beside the headline.
+The headline keeps the first seven columns and the numeral the last five:
+text never sits on the numeral and the numeral never runs under text. On a
+phone it sits above the headline, in its own band.
 Put it inside `<figure class="deco" aria-hidden="true">` with `position: absolute; inset: 0; overflow: hidden`, and never clip the hero itself: the audit reports a section that clips its text.
 
 ## Motion character
 
 Mechanical and exact: arrivals use an ease-in-out curve, 32px over 700ms, with
 rows sliding in from the left like a departure board. The filter pill is paper
-with the kit's red underline; the pressed button turns red-text.
+with the kit's brand underline; the pressed button turns brand-text.
 Set the `motion` values above as `--m-*` in `:root`.
 
 ## Do / Don't
@@ -84,8 +87,8 @@ Set the `motion` values above as `--m-*` in `:root`.
 [
   { "fg": "#121314", "bg": "#F3F3EF", "label": "body on paper", "size": 16 },
   { "fg": "#55575A", "bg": "#F3F3EF", "label": "muted on paper", "size": 14, "role": "secondary" },
-  { "fg": "#A51C14", "bg": "#F3F3EF", "label": "red-text on paper", "size": 16 },
-  { "fg": "#F3F3EF", "bg": "#BE2219", "label": "paper on red", "size": 16 },
+  { "fg": "#A51C14", "bg": "#F3F3EF", "label": "brand-text on paper", "size": 16 },
+  { "fg": "#F3F3EF", "bg": "#BE2219", "label": "paper on brand", "size": 16 },
   { "fg": "#F3F3EF", "bg": "#121314", "label": "paper on ink", "size": 16 }
 ]
 ```

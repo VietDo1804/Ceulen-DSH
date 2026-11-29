@@ -70,8 +70,8 @@ on one black line, at least 40% of the hero, each drifting at a different
 ## Motion character
 
 Deliberate and geometric: ease-in-out, 32px over 720ms, 90ms apart. Category
-blocks arrive from left, centre and right. The forms drift against the scroll
-and the pointer. Buttons press fully into their shadow.
+blocks arrive from left, centre and right. The forms drift against the scroll.
+Buttons press fully into their shadow.
 
 ## Do / Don't
 

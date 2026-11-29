@@ -10,12 +10,17 @@
   --m-across: cubic-bezier(0.65, 0, 0.35, 1);
   --m-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
   --m-tint: var(--m-accent, currentColor);
+  --m-glide-spring: cubic-bezier(0.3, 1.3, 0.5, 1);
+}
+/* a real spring, sampled: it passes its mark by 6% and settles */
+@supports (transition-timing-function: linear(0, 1)) {
+  :root { --m-glide-spring: linear(0, 0.059, 0.193, 0.359, 0.527, 0.68, 0.806, 0.904, 0.975, 1.02, 1.046, 1.058, 1.059, 1.053, 1.044, 1.034, 1.024, 1.016, 1.009, 1.004, 1, 0.998, 0.997, 0.997, 1); }
 }
 
 /* anything that slides sideways must not widen the page */
 body { overflow-x: clip; }
 
-/* numbers and pills move with the pointer, which an inline box cannot do */
+/* a number keeps its width while it counts */
 [data-count] { display: inline-block; font-variant-numeric: tabular-nums; }
 
 /* chart labels: the kit places each one from its time, the lane only holds the rows */
@@ -121,17 +126,43 @@ body { overflow-x: clip; }
 /* reading progress */
 .m-progress { position: fixed; z-index: 40; inset: 0 0 auto; height: 2px; background: var(--m-tint); transform: scaleX(0); transform-origin: left; pointer-events: none; }
 
-/* rows: a bar slides in at the edge; motion.js leans the content toward the pointer */
-li[data-arrive] {
-  position: relative;
-  background-image: linear-gradient(var(--m-tint), var(--m-tint));
-  background-position: 0 50%;
-  background-repeat: no-repeat;
-  background-size: 2px 0%;
-  transition: background-size 320ms var(--m-out), background-color 150ms var(--m-out);
+/* pointer: only what it is on answers, and nothing moves to answer it. motion.js sets the classes.
+   One highlight per group travels between the items: the group's own ::before, clipped to the item.
+   Its colour is the hover background the page gave the item, or --m-glide, or a tint of the text. */
+@property --m-fr { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@media (prefers-reduced-motion: no-preference) {
+  .m-glide { isolation: isolate; }
+  .m-glide-rel { position: relative; }
+  .m-glide:not(.m-glide-after)::before, .m-glide-after::after {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    top: var(--m-g-y, 0px);
+    left: var(--m-g-x, 0px);
+    width: var(--m-g-w, 100%);
+    height: var(--m-g-h, 100%);
+    background: var(--m-g-tint, var(--m-glide, color-mix(in srgb, currentColor 9%, transparent)));
+    clip-path: var(--m-g-clip, inset(50%));
+    opacity: var(--m-g-on, 0);
+    pointer-events: none;
+    transition: clip-path var(--m-g-ms, 500ms) var(--m-g-ease, var(--m-glide-spring)), opacity 200ms linear;
+  }
+  /* the item's own hover tint steps aside for the travelling one, unless a state (current, pressed) fills it */
+  .m-glide-item:not([aria-pressed="true"], [aria-current]:not([aria-current="false"]), [aria-selected="true"], [aria-checked="true"]):hover { background-color: transparent !important; }
+  tr.m-glide-cells:hover > * { background-color: transparent !important; }
+
+  /* a button's hover colour opens from where the pointer came in, and closes toward where it left:
+     the button keeps its resting colour underneath and the hover colour is painted over it as a growing circle */
+  .m-fill {
+    background-image: radial-gradient(circle at var(--m-fx, 50%) var(--m-fy, 50%), var(--m-fill, transparent) calc(var(--m-fr) - 1px), transparent var(--m-fr)) !important;
+    transition: var(--m-own, all 0s), background-color 0s, --m-fr 360ms var(--m-out), color 240ms linear !important;
+  }
+  .m-fill:hover {
+    --m-fr: var(--m-fr-max, 240px);
+    background-color: var(--m-rest, transparent) !important;
+    transition: var(--m-own, all 0s), background-color 0s, --m-fr 520ms var(--m-out), color 240ms linear !important;
+  }
 }
-li[data-arrive]:hover { background-size: 2px 72%; }
-li[data-arrive] > :not([data-dot], time) { translate: var(--m-lean, 0px) 0; }
 
 /* filters: the pill slides between buttons, rows that leave fade where they stood */
 .m-pill { position: absolute; top: 0; left: 0; width: 100px; border-bottom: 2px solid var(--m-tint); border-radius: 4px; background: var(--m-surface, transparent); transform-origin: left top; pointer-events: none; }

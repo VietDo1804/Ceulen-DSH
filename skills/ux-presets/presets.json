@@ -1,13 +1,23 @@
 {
-  "note": "One source for ux_kit and the ux-presets table. kind: app = a screen people work in (pointer motion off), page = a page that presents, doc = a page to read. roles map the kit's --k-* names to this preset's colour names. A route may carry its own kind when the same preset serves two kinds of page.",
+  "note": "One source for ux_kit and the ux-presets tables. routes: the first row with a word in the request names the preset. kinds: what is being built, strongest list first; when it says a page and the preset is a work screen (or the other way round), the first row on the right side wins instead. palettes: the first row with a word in the request names a palette family; a preset that has no palette of that family keeps its own colours. kind: app = a screen people work in, page = a page that presents, doc = a page to read. kits lists the scripts each kind of page gets on top of kit. roles map the kit's --k-* names to this preset's colour names. A route may carry its own kind when the same preset serves two kinds of page; generic marks the catch-all rows, which are not listed as other matches.",
   "kit": [
     "base.css",
     "motion.css",
     "motion.js"
   ],
-  "docKit": [
-    "diagram.js"
-  ],
+  "kits": {
+    "app": [
+      "chart.js"
+    ],
+    "page": [
+      "chart.js",
+      "diagram.js"
+    ],
+    "doc": [
+      "diagram.js",
+      "chart.js"
+    ]
+  },
   "fallback": "swiss",
   "routes": [
     {
@@ -81,6 +91,7 @@
         "payroll",
         "bảng lương",
         "bank",
+        "banking",
         "ngân hàng",
         "expense",
         "chi phí",
@@ -187,8 +198,7 @@
       ]
     },
     {
-      "preset": "swiss",
-      "kind": "page",
+      "preset": "launch",
       "words": [
         "pricing",
         "bảng giá"
@@ -203,8 +213,6 @@
         "e-commerce",
         "thương mại điện tử",
         "catalog",
-        "product",
-        "sản phẩm",
         "cart",
         "giỏ hàng",
         "checkout",
@@ -340,8 +348,7 @@
         "launch",
         "hackathon",
         "indie",
-        "creator",
-        "saas"
+        "creator"
       ]
     },
     {
@@ -371,15 +378,24 @@
       ]
     },
     {
-      "preset": "swiss",
-      "kind": "page",
+      "preset": "launch",
       "words": [
         "landing page",
         "landing",
+        "marketing",
+        "waitlist",
+        "saas",
+        "ra mắt",
+        "giới thiệu sản phẩm"
+      ]
+    },
+    {
+      "preset": "swiss",
+      "kind": "page",
+      "words": [
         "homepage",
         "trang chủ",
-        "marketing",
-        "waitlist"
+        "portfolio"
       ]
     },
     {
@@ -403,6 +419,19 @@
       ]
     },
     {
+      "preset": "launch",
+      "words": [
+        "website",
+        "web site",
+        "trang web",
+        "introduce",
+        "introduces",
+        "introducing",
+        "giới thiệu"
+      ],
+      "generic": true
+    },
+    {
       "preset": "pipeline-desk",
       "words": [
         "dashboard",
@@ -419,6 +448,329 @@
         "tài khoản",
         "screen",
         "màn hình"
+      ],
+      "generic": true
+    },
+    {
+      "preset": "launch",
+      "words": [
+        "product",
+        "sản phẩm"
+      ],
+      "generic": true
+    }
+  ],
+  "kinds": [
+    {
+      "kind": "doc",
+      "words": [
+        "explain",
+        "explains",
+        "explained",
+        "explainer",
+        "explanation",
+        "giải thích",
+        "diễn giải",
+        "tutorial",
+        "hướng dẫn",
+        "how it works",
+        "walkthrough",
+        "deep dive",
+        "whitepaper",
+        "write-up",
+        "writeup",
+        "docs",
+        "documentation"
+      ]
+    },
+    {
+      "kind": "page",
+      "words": [
+        "landing page",
+        "landing",
+        "pricing",
+        "bảng giá",
+        "marketing",
+        "waitlist",
+        "giới thiệu",
+        "introduce",
+        "introduces",
+        "introducing",
+        "homepage",
+        "trang chủ",
+        "portfolio",
+        "ra mắt"
+      ]
+    },
+    {
+      "kind": "app",
+      "words": [
+        "dashboard",
+        "bảng điều khiển",
+        "admin",
+        "back office",
+        "quản lý",
+        "quản lí",
+        "quản trị",
+        "màn hình",
+        "screen",
+        "settings",
+        "cài đặt",
+        "portal",
+        "crm",
+        "erp"
+      ]
+    },
+    {
+      "kind": "page",
+      "words": [
+        "website",
+        "web site",
+        "trang web"
+      ]
+    }
+  ],
+  "palettes": [
+    {
+      "palette": "pine",
+      "words": [
+        "green",
+        "xanh lá",
+        "xanh lục"
+      ]
+    },
+    {
+      "palette": "tide",
+      "words": [
+        "blue",
+        "navy",
+        "xanh dương",
+        "xanh biển",
+        "xanh lam"
+      ]
+    },
+    {
+      "palette": "ember",
+      "words": [
+        "red",
+        "orange",
+        "terracotta",
+        "màu đỏ",
+        "màu cam"
+      ]
+    },
+    {
+      "palette": "petrol",
+      "words": [
+        "teal",
+        "turquoise",
+        "xanh ngọc",
+        "xanh cổ vịt"
+      ]
+    },
+    {
+      "palette": "plum",
+      "words": [
+        "pink",
+        "magenta",
+        "plum",
+        "burgundy",
+        "màu hồng"
+      ]
+    },
+    {
+      "palette": "petrol",
+      "words": [
+        "developer",
+        "developers",
+        "dev tool",
+        "devtool",
+        "api",
+        "sdk",
+        "cli",
+        "plugin",
+        "plugins",
+        "coding",
+        "code editor",
+        "open source",
+        "open-source",
+        "mã nguồn mở",
+        "lập trình",
+        "lập trình viên",
+        "terminal",
+        "devops",
+        "infrastructure",
+        "hạ tầng",
+        "database",
+        "cơ sở dữ liệu",
+        "cloud",
+        "security",
+        "bảo mật",
+        "cybersecurity",
+        "an ninh mạng",
+        "ai agent",
+        "coding agent",
+        "harness"
+      ]
+    },
+    {
+      "palette": "pine",
+      "words": [
+        "clinic",
+        "phòng khám",
+        "hospital",
+        "bệnh viện",
+        "doctor",
+        "bác sĩ",
+        "healthcare",
+        "y tế",
+        "dental",
+        "nha khoa",
+        "pharmacy",
+        "nhà thuốc",
+        "therapy",
+        "patient",
+        "bệnh nhân",
+        "wellness",
+        "spa",
+        "yoga",
+        "fitness",
+        "gym",
+        "thể hình",
+        "farm",
+        "nông trại",
+        "nông nghiệp",
+        "organic",
+        "hữu cơ",
+        "garden",
+        "vườn",
+        "eco",
+        "sustainability",
+        "môi trường",
+        "solar",
+        "năng lượng"
+      ]
+    },
+    {
+      "palette": "ember",
+      "words": [
+        "restaurant",
+        "nhà hàng",
+        "coffee",
+        "cà phê",
+        "café",
+        "cafe",
+        "bakery",
+        "tiệm bánh",
+        "food",
+        "thực phẩm",
+        "đồ ăn",
+        "kitchen",
+        "bếp",
+        "recipe",
+        "recipes",
+        "nấu ăn",
+        "pizza",
+        "quán ăn",
+        "craft",
+        "handmade",
+        "thủ công",
+        "ceramics",
+        "gốm",
+        "shop",
+        "cửa hàng",
+        "store",
+        "retail",
+        "bán lẻ",
+        "hospitality"
+      ]
+    },
+    {
+      "palette": "tide",
+      "words": [
+        "bank",
+        "banking",
+        "ngân hàng",
+        "finance",
+        "tài chính",
+        "fintech",
+        "insurance",
+        "bảo hiểm",
+        "accounting",
+        "kế toán",
+        "billing",
+        "invoice",
+        "hoá đơn",
+        "hóa đơn",
+        "payroll",
+        "bảng lương",
+        "tax",
+        "thuế",
+        "legal",
+        "law firm",
+        "luật",
+        "pháp lý",
+        "pháp lí",
+        "logistics",
+        "shipping",
+        "vận chuyển",
+        "giao hàng",
+        "freight",
+        "supply chain",
+        "airline",
+        "hàng không",
+        "travel",
+        "du lịch"
+      ]
+    },
+    {
+      "palette": "plum",
+      "words": [
+        "beauty",
+        "làm đẹp",
+        "salon",
+        "cosmetics",
+        "mỹ phẩm",
+        "fashion",
+        "thời trang",
+        "wedding",
+        "cưới",
+        "event",
+        "sự kiện",
+        "music",
+        "âm nhạc",
+        "art",
+        "nghệ thuật",
+        "design studio",
+        "creative",
+        "sáng tạo",
+        "education",
+        "giáo dục",
+        "school",
+        "trường học",
+        "course",
+        "khoá học",
+        "khóa học"
+      ]
+    },
+    {
+      "palette": "plum",
+      "words": [
+        "hr",
+        "nhân sự",
+        "tuyển dụng",
+        "recruiting",
+        "people team"
+      ]
+    },
+    {
+      "palette": "tide",
+      "words": [
+        "inventory",
+        "warehouse",
+        "kho",
+        "tồn kho",
+        "stock"
       ]
     }
   ],
@@ -527,6 +879,101 @@
         "rule": "deep"
       }
     },
+    "launch": {
+      "kind": "page",
+      "roles": {
+        "bg": "paper",
+        "surface": "sheet",
+        "text": "ink",
+        "muted": "ink-muted",
+        "accent": "signal",
+        "on-accent": "ink",
+        "link": "brand",
+        "rule": "rule"
+      },
+      "palettes": {
+        "pine": {
+          "description": "A product page that shows the product. Pale sage paper, deep green-black ink, one pine-green stage that the real screen sits on, a yellow note for the one thing to notice. Landing pages, pricing pages, waitlists.",
+          "colors": {
+            "paper": "#F1F5F0",
+            "sheet": "#FCFEFB",
+            "ink": "#13251D",
+            "ink-muted": "#4C5E54",
+            "mist": "#C6D6CC",
+            "brand": "#17694A",
+            "on-brand": "#F3FBF5",
+            "brand-soft": "#D9EBDF",
+            "signal": "#FFCB52",
+            "ok": "#115C3A",
+            "rule": "#D3DFD6"
+          }
+        },
+        "tide": {
+          "description": "A product page that shows the product. Cool pale-blue paper, navy ink, one deep-blue stage that the real screen sits on, a peach note for the one thing to notice. Landing pages, pricing pages, waitlists.",
+          "colors": {
+            "paper": "#F0F4F9",
+            "sheet": "#FBFDFF",
+            "ink": "#0F1B2D",
+            "ink-muted": "#4A5870",
+            "mist": "#CBD5E4",
+            "brand": "#0F4C9A",
+            "on-brand": "#F3F8FF",
+            "brand-soft": "#D9E6F7",
+            "signal": "#FFC0A0",
+            "ok": "#15603C",
+            "rule": "#D3DCE8"
+          }
+        },
+        "ember": {
+          "description": "A product page that shows the product. Blush-white paper, dark brown ink, one brick-red stage that the real screen sits on, a yellow note for the one thing to notice. Landing pages, pricing pages, waitlists.",
+          "colors": {
+            "paper": "#FAF3EF",
+            "sheet": "#FFFCFA",
+            "ink": "#2B1611",
+            "ink-muted": "#6B534C",
+            "mist": "#E0CDC4",
+            "brand": "#A82C17",
+            "on-brand": "#FFF5F0",
+            "brand-soft": "#F7DDD3",
+            "signal": "#FFD05A",
+            "ok": "#16603C",
+            "rule": "#EAD9D1"
+          }
+        },
+        "petrol": {
+          "description": "A product page that shows the product. Pale grey-green paper, near-black ink, one petrol stage that the real screen sits on, a lime note for the one thing to notice. Landing pages, pricing pages, waitlists.",
+          "colors": {
+            "paper": "#F0F4F3",
+            "sheet": "#FBFDFC",
+            "ink": "#0E1F22",
+            "ink-muted": "#48595C",
+            "mist": "#C2D1D2",
+            "brand": "#0C5560",
+            "on-brand": "#F0FBFB",
+            "brand-soft": "#D5E8E9",
+            "signal": "#C9F26B",
+            "ok": "#16603C",
+            "rule": "#D0DCDC"
+          }
+        },
+        "plum": {
+          "description": "A product page that shows the product. Pale rose paper, dark wine ink, one plum stage that the real screen sits on, a yellow note for the one thing to notice. Landing pages, pricing pages, waitlists.",
+          "colors": {
+            "paper": "#F8F2F5",
+            "sheet": "#FFFBFD",
+            "ink": "#2A1422",
+            "ink-muted": "#66505D",
+            "mist": "#DCC9D3",
+            "brand": "#8C2460",
+            "on-brand": "#FFF3F9",
+            "brand-soft": "#F3DBE7",
+            "signal": "#FFCF5C",
+            "ok": "#16603C",
+            "rule": "#E6D6DE"
+          }
+        }
+      }
+    },
     "ledger": {
       "kind": "app",
       "roles": {
@@ -597,10 +1044,84 @@
         "surface": "panel",
         "text": "text",
         "muted": "text-muted",
-        "accent": "cobalt",
-        "on-accent": "on-cobalt",
-        "link": "cobalt",
+        "accent": "brand",
+        "on-accent": "on-brand",
+        "link": "brand",
         "rule": "rule"
+      },
+      "palettes": {
+        "ember": {
+          "description": "A light, dense work app (CRM, inventory, admin). A dark espresso shell, a warm desk with near-white panels, one burnt orange, one burnt-orange tile for what needs attention, trends beside every number.",
+          "colors": {
+            "desk": "#F5F2EE",
+            "panel": "#FDFCFA",
+            "raise": "#EBE5DF",
+            "text": "#221A15",
+            "text-muted": "#5F544D",
+            "ink": "#2A1A13",
+            "ink-raise": "#472D21",
+            "on-ink": "#F8EFE9",
+            "ink-muted": "#DCCDC4",
+            "brand": "#8F3709",
+            "on-brand": "#FFF7F1",
+            "brand-soft": "#FAEEE5",
+            "won": "#135A37",
+            "won-soft": "#E3F1E8",
+            "lost": "#8A1E12",
+            "lost-soft": "#F8E4E1",
+            "risk": "#6B4600",
+            "risk-soft": "#F6ECD6",
+            "rule": "#E3DCD5"
+          }
+        },
+        "petrol": {
+          "description": "A light, dense work app (CRM, inventory, admin). A dark petrol shell, a cool grey-green desk with near-white panels, one petrol, one petrol tile for what needs attention, trends beside every number.",
+          "colors": {
+            "desk": "#EFF3F3",
+            "panel": "#FAFCFC",
+            "raise": "#E3EAEA",
+            "text": "#131E20",
+            "text-muted": "#4E5C5F",
+            "ink": "#0D2126",
+            "ink-raise": "#1A3940",
+            "on-ink": "#EAF4F5",
+            "ink-muted": "#C0D2D5",
+            "brand": "#084E59",
+            "on-brand": "#F0FBFC",
+            "brand-soft": "#DDEDEF",
+            "won": "#135A37",
+            "won-soft": "#E3F1E8",
+            "lost": "#8A1E12",
+            "lost-soft": "#F8E4E1",
+            "risk": "#6B4600",
+            "risk-soft": "#F6ECD6",
+            "rule": "#D6DFE0"
+          }
+        },
+        "plum": {
+          "description": "A light, dense work app (CRM, inventory, admin). A dark aubergine shell, a pale lilac-grey desk with near-white panels, one purple, one purple tile for what needs attention, trends beside every number.",
+          "colors": {
+            "desk": "#F4F1F5",
+            "panel": "#FCFBFD",
+            "raise": "#EAE5EC",
+            "text": "#1E1622",
+            "text-muted": "#5C5262",
+            "ink": "#21142B",
+            "ink-raise": "#382346",
+            "on-ink": "#F3ECF7",
+            "ink-muted": "#D9CEE1",
+            "brand": "#5F2585",
+            "on-brand": "#FAF5FF",
+            "brand-soft": "#EFE5F7",
+            "won": "#135A37",
+            "won-soft": "#E3F1E8",
+            "lost": "#8A1E12",
+            "lost-soft": "#F8E4E1",
+            "risk": "#6B4600",
+            "risk-soft": "#F6ECD6",
+            "rule": "#E0DAE4"
+          }
+        }
       }
     },
     "retro-film": {
@@ -635,10 +1156,52 @@
         "surface": "paper",
         "text": "ink",
         "muted": "ink-muted",
-        "accent": "red",
+        "accent": "brand",
         "on-accent": "paper",
-        "link": "red-text",
+        "link": "brand-text",
         "rule": "ink"
+      },
+      "palettes": {
+        "pine": {
+          "description": "International Typographic Style. Twelve columns, one grotesk, one green, structure carried by rules and numerals.",
+          "colors": {
+            "paper": "#F1F3EE",
+            "ink": "#121314",
+            "ink-muted": "#55575A",
+            "brand": "#14633F",
+            "brand-text": "#0F5636"
+          }
+        },
+        "tide": {
+          "description": "International Typographic Style. Twelve columns, one grotesk, one blue, structure carried by rules and numerals.",
+          "colors": {
+            "paper": "#F1F2F4",
+            "ink": "#121314",
+            "ink-muted": "#55575A",
+            "brand": "#1A49B5",
+            "brand-text": "#153E9C"
+          }
+        },
+        "petrol": {
+          "description": "International Typographic Style. Twelve columns, one grotesk, one petrol, structure carried by rules and numerals.",
+          "colors": {
+            "paper": "#F0F3F2",
+            "ink": "#121314",
+            "ink-muted": "#55575A",
+            "brand": "#0B5C68",
+            "brand-text": "#094E58"
+          }
+        },
+        "plum": {
+          "description": "International Typographic Style. Twelve columns, one grotesk, one plum, structure carried by rules and numerals.",
+          "colors": {
+            "paper": "#F5F2F3",
+            "ink": "#121314",
+            "ink-muted": "#55575A",
+            "brand": "#8A1F5C",
+            "brand-text": "#771A4F"
+          }
+        }
       }
     }
   }

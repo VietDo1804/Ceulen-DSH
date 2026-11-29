@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-pointer="off">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -37,6 +37,14 @@
     --m-rise: 32px;
     --m-arrive: 720ms;
     --m-gap: 80ms;
+    --k-bg: var(--stone);
+    --k-surface: var(--tile);
+    --k-text: var(--ink);
+    --k-muted: var(--ink-muted);
+    --k-accent: var(--ember);
+    --k-on-accent: var(--on-ember);
+    --k-link: var(--ember);
+    --k-rule: var(--track);
   }
   * { box-sizing: border-box; }
   fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
@@ -63,13 +71,9 @@
   .note { color: var(--ink-muted); font-size: 0.9375rem; margin: var(--space-2) 0 0; }
 
   .chart-t { grid-column: span 4; grid-row: span 2; }
+  figcaption { margin-top: var(--space-3); color: var(--ink-muted); font-size: 0.8125rem; }
   .chart-head { display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-3); flex-wrap: wrap; }
   .chart { margin-top: auto; padding-top: var(--space-4); }
-  .chart svg { display: block; width: 100%; height: 220px; overflow: visible; }
-  .chart path { fill: none; stroke: var(--ember); stroke-width: 2.5; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
-  .chart line { stroke: var(--ink); stroke-width: 1; stroke-dasharray: 3 4; vector-effect: non-scaling-stroke; }
-  .chart [data-axis] { font: 500 0.8125rem var(--mono); color: var(--ink-muted); height: 1.6em; }
-  .chart .peak { color: var(--ember); font-weight: 600; }
 
   .spend { grid-column: span 2; grid-row: span 2; background: var(--night); color: var(--night-text); justify-content: space-between; }
   .spend h2 { color: var(--night-muted); }
@@ -145,13 +149,36 @@
         <p class="note">Peak 104k at 14:00</p>
       </div>
       <div class="chart">
-        <div data-axis><span class="peak" data-time="14:00">14:00 · 104k</span></div>
-        <svg data-draw data-start="0:00" data-end="23:00" viewBox="0 0 1000 220" preserveAspectRatio="none" role="img" aria-labelledby="chart-title">
-          <title id="chart-title">Tokens per hour, peaking at 104 thousand at 14:00</title>
-          <line data-time="14:00" y1="0" y2="210"/>
-          <path data-line d="M0.0,189.3 L43.5,194.5 L87.0,197.9 L130.4,199.6 L173.9,199.6 L217.4,196.2 L260.9,185.8 L304.3,165.1 L347.8,127.1 L391.3,87.4 L434.8,58.0 L478.3,44.2 L521.7,51.1 L565.2,39.0 L608.7,30.4 L652.2,42.5 L695.7,63.2 L739.1,85.6 L782.6,106.4 L826.1,125.4 L869.6,139.2 L913.0,153.0 L956.5,168.5 L1000.0,180.6"/>
-        </svg>
-        <div data-axis><span data-time="0:00">00:00</span><span data-time="6:00">06:00</span><span data-time="12:00">12:00</span><span data-time="18:00">18:00</span><span data-time="23:00">23:00</span></div>
+        <figure data-chart="area" data-height="250">
+          <pre>
+00:00: 12k
+01:00: 9k
+02:00: 7k
+03:00: 6k
+04:00: 6k
+05:00: 8k
+06:00: 14k
+07:00: 26k
+08:00: 48k
+09:00: 80k
+10:00: 96k
+11:00: 102k
+12:00: 99k
+13:00: 99k
+14:00: 104k
+15:00: 101k
+16:00: 96k
+17:00: 86k
+18:00: 72k
+19:00: 59k
+20:00: 44k
+21:00: 36k
+22:00: 28k
+23:00: 22k
+mark: 14:00 | peak 104k
+          </pre>
+          <figcaption>Tokens per hour today, in thousands.</figcaption>
+        </figure>
       </div>
     </section>
 
@@ -197,6 +224,6 @@
     </section>
   </div>
 </main>
-<script src="motion.js"></script>
+<script src="motion.js"></script><script src="chart.js"></script>
 </body>
 </html>

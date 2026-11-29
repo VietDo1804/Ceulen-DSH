@@ -26,7 +26,12 @@ wired in. If a `DESIGN.md` exists, stop here and use it.
 
 Write those real tokens into `DESIGN.md` before any markup. Do not pick a preset.
 
-## 2. Otherwise pick a preset from this table
+## 2. Otherwise pick a preset from these tables
+
+`ux_kit` reads these same tables, so one call with the user's request gives the
+same answer. By hand, ask three things in this order.
+
+### What it is about
 
 Read the request and go down the table. The **first row** whose words appear in
 the request is the preset. Match whole words or phrases in English or
@@ -38,13 +43,13 @@ in "sidebar", "kho" is not in "khoảng", "báo chí" is not in "thông báo"). 
 | `explainer` | explain, explains, explained, explainer, explanation, giải thích, diễn giải, tutorial, hướng dẫn, how it works, walkthrough, deep dive, whitepaper, write-up, writeup |
 | `care` | clinic, phòng khám, hospital, bệnh viện, doctor, bác sĩ, healthcare, y tế, dental, nha khoa, pharmacy, nhà thuốc, therapy, patient, bệnh nhân, đặt lịch khám |
 | `bento` | usage, token, ai dashboard, insights, analytics, phân tích, overview, tổng quan, thống kê, metrics, kpi |
-| `ledger` | invoice, hoá đơn, hóa đơn, billing, accounting, kế toán, finance, tài chính, payroll, bảng lương, bank, ngân hàng, expense, chi phí, budget, ngân sách, legal, pháp lý, pháp lí |
+| `ledger` | invoice, hoá đơn, hóa đơn, billing, accounting, kế toán, finance, tài chính, payroll, bảng lương, bank, banking, ngân hàng, expense, chi phí, budget, ngân sách, legal, pháp lý, pháp lí |
 | `instrument-panel` | monitoring, giám sát, server, máy chủ, infrastructure, hạ tầng, logs, incident, sự cố, devops, uptime, alert, cảnh báo |
 | `pipeline-desk` | crm, pipeline, sales, deal, lead, inventory, stock, warehouse, kho, tồn kho, order management, quản lý đơn hàng, quản lí đơn hàng, admin, back office, quản lý, quản lí, quản trị, erp, hr, nhân sự, ticket, helpdesk, khách hàng |
 | `luxury` | luxury, sang trọng, fashion, thời trang, jewellery, jewelry, trang sức, watch, đồng hồ, perfume, nước hoa, hotel, khách sạn, resort, real estate, bất động sản, wedding, cưới, gallery |
 | `retro-film` | coffee, cà phê, café, cafe, quán ăn, quán nước, quán nhậu, quán phở, restaurant, nhà hàng, bakery, tiệm bánh, bar, menu, thực đơn, photography, nhiếp ảnh, vinyl, barber |
-| `swiss` | pricing, bảng giá |
-| `storefront` | shop, store, cửa hàng, e-commerce, thương mại điện tử, catalog, product, sản phẩm, cart, giỏ hàng, checkout, bán hàng online |
+| `launch` | pricing, bảng giá |
+| `storefront` | shop, store, cửa hàng, e-commerce, thương mại điện tử, catalog, cart, giỏ hàng, checkout, bán hàng online |
 | `editorial` | blog, article, bài viết, magazine, tạp chí, news, tin tức, báo chí, tờ báo, essay, journal, newsletter, case study, story, câu chuyện |
 | `memphis` | kids, children, trẻ em, thiếu nhi, camp, trại hè, toy, đồ chơi, party, tiệc, playful, vui nhộn, family, gia đình |
 | `kinetic-type` | festival, concert, lineup, music, nhạc, âm nhạc, podcast, sport, thể thao, tournament, campaign, chiến dịch |
@@ -52,18 +57,62 @@ in "sidebar", "kho" is not in "khoảng", "báo chí" is not in "thông báo"). 
 | `swiss` | docs, documentation, tài liệu |
 | `bauhaus` | school, trường học, đại học, workshop, course, khoá học, khóa học, class, lớp học, museum, bảo tàng, studio, education, giáo dục |
 | `nature` | farm, food, thực phẩm, rau, organic, wellness, spa, yoga, garden, vườn, eco, sustainability, community, cộng đồng |
-| `neubrutalism` | developer, dev tool, api, sdk, cli, startup, launch, hackathon, indie, creator, saas |
+| `neubrutalism` | developer, dev tool, api, sdk, cli, startup, launch, hackathon, indie, creator |
 | `civic` | government, chính phủ, public service, dịch vụ công, council, ủy ban, uỷ ban, city, thành phố, permit, giấy phép, licence, license, tax, thuế, application, hồ sơ, form, biểu mẫu, đăng ký, đăng kí |
-| `swiss` | landing page, landing, homepage, trang chủ, marketing, waitlist |
+| `launch` | landing page, landing, marketing, waitlist, saas, ra mắt, giới thiệu sản phẩm |
+| `swiss` | homepage, trang chủ, portfolio |
 | `explainer` | report, báo cáo, review, đánh giá, research, nghiên cứu, comparison, compare, so sánh, summary, tóm tắt, guide, findings, evaluation, study |
+| `launch` | website, web site, trang web, introduce, introduces, introducing, giới thiệu |
 | `pipeline-desk` | dashboard, app, tool, công cụ, ứng dụng, internal, nội bộ, settings, cài đặt, portal, account, tài khoản, screen, màn hình |
+| `launch` | product, sản phẩm |
 | `swiss` | anything else |
+
+### What is being built
+
+Go down this table too; the first row with a word in the request says what is
+being built. The work-screen presets are `bento`, `care`, `civic`, `instrument-panel`, `ledger`, `pipeline-desk`. If
+the request asks for a page and your preset is a work screen, or asks for a
+screen and your preset is not one, go back to the first table and take the first
+matching row of the right sort instead. "A landing page for a dental clinic"
+matches `care` first, but it asks for a page, so it gets `launch`. No word
+from this table in the request: keep the preset you have.
+
+| Built | Words in the request |
+|---|---|
+| a page to read | explain, explains, explained, explainer, explanation, giải thích, diễn giải, tutorial, hướng dẫn, how it works, walkthrough, deep dive, whitepaper, write-up, writeup, docs, documentation |
+| a page that presents | landing page, landing, pricing, bảng giá, marketing, waitlist, giới thiệu, introduce, introduces, introducing, homepage, trang chủ, portfolio, ra mắt |
+| a screen people work in | dashboard, bảng điều khiển, admin, back office, quản lý, quản lí, quản trị, màn hình, screen, settings, cài đặt, portal, crm, erp |
+| a page that presents | website, web site, trang web |
+
+### Which colours
+
+Some presets come in several palettes: the same names, layout and type in other
+colours, each checked by `ux_audit`. `launch` has pine, tide, ember, petrol, plum; `pipeline-desk` has ember, petrol, plum; `swiss` has pine, tide, petrol, plum.
+The first row with a word in the request names the palette, if the preset has
+it. No row, or a preset with one palette: its own colours. Only `ux_kit`
+applies a palette (it writes the values into `DESIGN.md` and `tokens.css`);
+copying by hand gives the preset's own colours.
+
+| Palette | Words in the request |
+|---|---|
+| pine | green, xanh lá, xanh lục |
+| tide | blue, navy, xanh dương, xanh biển, xanh lam |
+| ember | red, orange, terracotta, màu đỏ, màu cam |
+| petrol | teal, turquoise, xanh ngọc, xanh cổ vịt |
+| plum | pink, magenta, plum, burgundy, màu hồng |
+| petrol | developer, developers, dev tool, devtool, api, sdk, cli, plugin, plugins, coding, code editor, open source, open-source, mã nguồn mở, lập trình, lập trình viên, terminal, devops, infrastructure, hạ tầng, database, cơ sở dữ liệu, cloud, security, bảo mật, cybersecurity, an ninh mạng, ai agent, coding agent, harness |
+| pine | clinic, phòng khám, hospital, bệnh viện, doctor, bác sĩ, healthcare, y tế, dental, nha khoa, pharmacy, nhà thuốc, therapy, patient, bệnh nhân, wellness, spa, yoga, fitness, gym, thể hình, farm, nông trại, nông nghiệp, organic, hữu cơ, garden, vườn, eco, sustainability, môi trường, solar, năng lượng |
+| ember | restaurant, nhà hàng, coffee, cà phê, café, cafe, bakery, tiệm bánh, food, thực phẩm, đồ ăn, kitchen, bếp, recipe, recipes, nấu ăn, pizza, quán ăn, craft, handmade, thủ công, ceramics, gốm, shop, cửa hàng, store, retail, bán lẻ, hospitality |
+| tide | bank, banking, ngân hàng, finance, tài chính, fintech, insurance, bảo hiểm, accounting, kế toán, billing, invoice, hoá đơn, hóa đơn, payroll, bảng lương, tax, thuế, legal, law firm, luật, pháp lý, pháp lí, logistics, shipping, vận chuyển, giao hàng, freight, supply chain, airline, hàng không, travel, du lịch |
+| plum | beauty, làm đẹp, salon, cosmetics, mỹ phẩm, fashion, thời trang, wedding, cưới, event, sự kiện, music, âm nhạc, art, nghệ thuật, design studio, creative, sáng tạo, education, giáo dục, school, trường học, course, khoá học, khóa học |
+| plum | hr, nhân sự, tuyển dụng, recruiting, people team |
+| tide | inventory, warehouse, kho, tồn kho, stock |
 
 ## 3. Copy it
 
-Call `ux_kit` with the user's request. It reads this same table, so it picks the
-same preset, and in one call it writes `DESIGN.md`, `tokens.css` (the preset's
-colours, fonts and motion values as CSS variables) and the kit files, then
+Call `ux_kit` with the user's request. It reads these same tables, so it picks
+the same preset and palette, and in one call it writes `DESIGN.md`, `tokens.css`
+(the colours, fonts and motion values as CSS variables) and the kit files, then
 returns the head to paste and the next steps:
 
 ```json

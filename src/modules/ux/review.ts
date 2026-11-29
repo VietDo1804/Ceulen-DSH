@@ -43,6 +43,8 @@ export interface RuntimeAudit {
   framesNote?: string
   /** Set when the page could not be rendered at all (no PASS is claimed). */
   inconclusive?: string
+  /** The page's stylesheet text was read for `:hover` rules that move things. */
+  hoverChecked?: boolean
 }
 
 const DEFAULT_VIEWPORTS = [360, 390, 768, 1024, 1440, 1920]
@@ -143,6 +145,132 @@ export function pageChecks(): RuntimeFinding[] {
     add('high', 'diagram', `${undrawn.length}/${diagrams.length} diagram(s) show their source lines instead of a drawing`, error === undefined ? 'load diagram.js at the end of <body> (ux_kit copies it), and keep the lines in a <pre> directly inside <figure data-diagram>' : error.slice(0, 220))
   }
 
+  // The same for a chart: data lines the reader sees as text.
+  const charts = Array.from(document.querySelectorAll('[data-chart]'))
+  const unplotted = charts.filter((el) => (el as HTMLElement).dataset.chartState !== 'drawn')
+  if (unplotted.length > 0) {
+    const error = unplotted.map((el) => el.querySelector('.c-error')?.textContent ?? '').find((text) => text !== '')
+    add('high', 'chart', `${unplotted.length}/${charts.length} chart(s) show their data lines instead of a drawing`, error === undefined ? 'load chart.js at the end of <body> (ux_kit copies it), and keep the lines in a <pre> directly inside <figure data-chart="…">' : error.slice(0, 220))
+  }
+
+  // Drawn, but the type cannot show these lines: a donut whose parts are not
+  // one whole, a fourth series in a colour already used. The kit knows what it
+  // drew, so it leaves the reason on the figure.
+  const misfit = charts.filter((el) => ((el as HTMLElement).dataset.chartFit ?? '') !== '')
+  if (misfit.length > 0) {
+    const reasons = misfit.slice(0, 4).map((el) => `"${(el.querySelector('figcaption')?.textContent ?? el.getAttribute('data-chart') ?? '').trim().replace(/\s+/g, ' ').slice(0, 40)}": ${(el as HTMLElement).dataset.chartFit}`)
+    add('medium', 'chart-fit', `${misfit.length}/${charts.length} chart(s) use a type that cannot show their data`, reasons.join(' | '))
+  }
+
+  // A submit button that starts disabled cannot be asked what is missing: the
+  // reader fills what they think is everything and is left guessing.
+  const locked = Array.from(document.querySelectorAll('form')).filter((form) => {
+    if (form.getClientRects().length === 0) return false
+    const submits = Array.from(form.querySelectorAll<HTMLButtonElement | HTMLInputElement>('button, input[type=submit]')).filter((el) => (el.getAttribute('type') ?? 'submit').toLowerCase() === 'submit')
+    const open = Array.from(form.querySelectorAll<HTMLInputElement>('input, select, textarea')).some((el) => !['hidden', 'submit', 'button', 'reset', 'image'].includes(el.type) && !el.disabled && el.getClientRects().length > 0)
+    return open && submits.length > 0 && submits.every((el) => el.disabled)
+  })
+  if (locked.length > 0) {
+    const names = locked.slice(0, 3).map((form) => `"${(form.querySelector('button:disabled, input[type=submit]:disabled')?.textContent ?? '').trim().replace(/\s+/g, ' ').slice(0, 30)}"`)
+    add('medium', 'submit-disabled', `${locked.length} form(s) start with the submit button disabled`, `${names.join(', ')}: leave it enabled, and on submit say under each field what is missing. A disabled button gives no reason and cannot be asked for one`)
+  }
+
+  // What the reader can see: text, pictures, controls, and small decorated
+  // boxes (bars, rules, shapes). Used by the two layout checks below.
+  const seen = (el: Element): boolean => {
+    for (let node: Element | null = el; node !== null; node = node.parentElement) {
+      const style = getComputedStyle(node)
+      if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) < 0.05) return false
+      if (style.position === 'fixed') return false
+    }
+    return true
+  }
+  const pageY = window.scrollY
+  const inked: Array<{ top: number; bottom: number }> = []
+  const textBoxes: Array<{ el: Element; size: number; faint: boolean; rects: Array<{ left: number; right: number; top: number; bottom: number }> }> = []
+  for (const el of Array.from(document.body.querySelectorAll('*'))) {
+    const tag = el.tagName.toLowerCase()
+    if (tag === 'script' || tag === 'style' || tag === 'option' || (tag !== 'svg' && el.closest('svg') !== null)) continue
+    const box = el.getBoundingClientRect()
+    if (box.width <= 2 || box.height <= 2 || !seen(el)) continue
+    const style = getComputedStyle(el)
+    const own = Array.from(el.childNodes).filter((node) => node.nodeType === 3 && (node.textContent ?? '').trim() !== '')
+    const replaced = ['img', 'svg', 'canvas', 'video', 'iframe', 'input', 'button', 'select', 'textarea', 'hr'].includes(tag)
+    const painted = style.backgroundImage !== 'none' || ((style.backgroundColor !== 'rgba(0, 0, 0, 0)' && style.backgroundColor !== 'transparent' || style.borderTopWidth !== '0px' || style.borderBottomWidth !== '0px') && box.height <= 240)
+    if (own.length > 0 || replaced || painted) inked.push({ top: box.top + pageY, bottom: box.bottom + pageY })
+    if (own.length === 0) continue
+    const size = Number.parseFloat(style.fontSize)
+    const alpha = /rgba?\([^)]*[,/]\s*([\d.]+)\s*\)$/.exec(style.color)
+    // Only the part an ancestor does not clip away is on screen.
+    const clip = { left: -1e9, right: 1e9, top: -1e9, bottom: 1e9 }
+    for (let node = el.parentElement; node !== null; node = node.parentElement) {
+      const flow = getComputedStyle(node)
+      if (!/hidden|clip|auto|scroll/.test(`${flow.overflowX} ${flow.overflowY}`)) continue
+      const frame = node.getBoundingClientRect()
+      clip.left = Math.max(clip.left, frame.left); clip.right = Math.min(clip.right, frame.right)
+      clip.top = Math.max(clip.top, frame.top); clip.bottom = Math.min(clip.bottom, frame.bottom)
+    }
+    const rects: Array<{ left: number; right: number; top: number; bottom: number }> = []
+    for (const node of own) {
+      const range = document.createRange()
+      range.selectNodeContents(node)
+      for (const rect of Array.from(range.getClientRects())) {
+        if (rect.width < 2 || rect.height < 2) continue
+        // A line box is taller than its letters: keep the middle, where the ink is.
+        const trim = rect.height * 0.2
+        const ink = { left: Math.max(rect.left, clip.left), right: Math.min(rect.right, clip.right), top: Math.max(rect.top + trim, clip.top), bottom: Math.min(rect.bottom - trim, clip.bottom) }
+        if (ink.right - ink.left >= 2 && ink.bottom - ink.top >= 2) rects.push(ink)
+      }
+    }
+    if (rects.length > 0) textBoxes.push({ el, size, faint: Number(style.opacity) < 0.3 || (alpha !== null && Number(alpha[1]) < 0.3), rects })
+  }
+
+  // An empty band: a stretch of the page, full width, where nothing renders.
+  // Seen on a phone: a sidebar turned into a top bar kept its desktop height.
+  inked.sort((a, b) => a.top - b.top)
+  let reach = inked[0]?.bottom ?? 0
+  let band: { from: number; to: number } | undefined
+  for (const box of inked) {
+    if (box.top - reach > (band === undefined ? 0 : band.to - band.from)) band = { from: reach, to: box.top }
+    reach = Math.max(reach, box.bottom)
+  }
+  if (band !== undefined && band.to - band.from >= Math.max(360, window.innerHeight * 0.5)) {
+    const gap = band
+    const holder = Array.from(document.body.querySelectorAll('*')).filter((el) => {
+      const rect = el.getBoundingClientRect()
+      return rect.top + pageY <= gap.from + 1 && rect.bottom + pageY >= gap.to - 1 && el.closest('svg') === null
+    }).pop()
+    const name = holder === undefined ? '' : `${holder.tagName.toLowerCase()}${typeof holder.className === 'string' && holder.className.trim() !== '' ? `.${holder.className.trim().split(/\s+/)[0]}` : ''}`
+    add('medium', 'empty-band', `nothing renders for ${Math.round(gap.to - gap.from)}px, from ${Math.round(gap.from)}px to ${Math.round(gap.to)}px down the page`, `${name === '' ? '' : `inside ${name}: `}something there keeps a height it does not need at this width (a min-height, a 100vh, a margin-top: auto, or a grid row that stretches); let it shrink to its content`)
+  }
+
+  // Text on text: a large word or numeral that runs under or over other text.
+  // A faint watermark is a choice; ink on ink at full strength is a collision.
+  const collisions: string[] = []
+  const label = (el: Element): string => `${el.tagName.toLowerCase()} "${(el.textContent ?? '').trim().replace(/\s+/g, ' ').slice(0, 24)}"`
+  const large = textBoxes.filter((box) => box.size >= 56 && !box.faint)
+  for (const big of large) {
+    for (const other of textBoxes) {
+      if (other === big || other.faint || big.el.contains(other.el) || other.el.contains(big.el)) continue
+      if (other.size >= 56 && textBoxes.indexOf(other) < textBoxes.indexOf(big)) continue
+      let shared = 0
+      let smaller = 0
+      for (const a of other.rects) {
+        smaller += (a.right - a.left) * (a.bottom - a.top)
+        for (const b of big.rects) {
+          const w = Math.min(a.right, b.right) - Math.max(a.left, b.left)
+          const h = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top)
+          if (w > 0 && h > 0) shared += w * h
+        }
+      }
+      if (smaller > 0 && shared >= Math.max(240, smaller * 0.12)) {
+        collisions.push(`${label(big.el)} (${Math.round(big.size)}px) and ${label(other.el)}`)
+        break
+      }
+    }
+  }
+  if (collisions.length > 0) add('medium', 'text-overlap', `${collisions.length} large text block(s) sit on other text`, `${collisions.slice(0, 2).join('; ')}: give the large one its own grid column or row, or make it smaller at this width`)
+
   const fields = Array.from(document.querySelectorAll('input, select, textarea')).filter((el) => {
     const type = (el.getAttribute('type') ?? '').toLowerCase()
     return !['hidden', 'submit', 'button', 'reset', 'image'].includes(type)
@@ -156,7 +284,8 @@ export function pageChecks(): RuntimeFinding[] {
   })
   if (unlabelled.length > 0) {
     const sample = unlabelled.slice(0, 3).map((el) => el.tagName.toLowerCase() + (el.getAttribute('placeholder') === null ? '' : `(placeholder "${(el.getAttribute('placeholder') ?? '').slice(0, 24)}")`))
-    add('medium', 'unlabelled-input', `${unlabelled.length}/${fields.length} fields have no label`, sample.join(', '))
+    const hint = unlabelled.some((el) => el.getAttribute('placeholder') !== null) ? 'a placeholder is gone once typing starts, so it is not a label: ' : ''
+    add('medium', 'unlabelled-input', `${unlabelled.length}/${fields.length} fields have no label`, `${sample.join(', ')}: ${hint}give each a <label for="…">, or an aria-label where the design has no room for one`)
   }
 
   const clippers = Array.from(document.querySelectorAll('p, span, h1, h2, h3, h4, li, td, th, label, button, a, div')).filter((el) => {
@@ -249,6 +378,9 @@ export function pageChecks(): RuntimeFinding[] {
   const focusables = Array.from(document.querySelectorAll('a[href],button,input,select,textarea,[tabindex]:not([tabindex="-1"])')).filter((el) => {
     const style = getComputedStyle(el)
     if (style.display === 'none' || style.visibility === 'hidden') return false
+    // Inside a hidden parent (a nav list folded away on a phone) it has no box
+    // and cannot take focus, so it has no ring to show.
+    if (el.getClientRects().length === 0) return false
     // A control the user cannot focus legitimately shows no focus ring.
     if ((el as HTMLInputElement).disabled) return false
     return el.getAttribute('aria-disabled') !== 'true'
@@ -805,7 +937,116 @@ export function chartChecks(): { findings: RuntimeFinding[] } {
   return { findings }
 }
 
-/** Freezes every running animation at its start and reports the timeline. */
+/**
+ * What a form says when it is submitted with a required field empty. Runs in
+ * the page and last of all, because it submits. Only a form that took
+ * validation away from the browser (`novalidate`) is tried: the browser would
+ * have named the empty field, so now the page has to. Nothing leaves the page:
+ * the network calls are replaced first, and a submit the page lets through is
+ * stopped at the window.
+ *
+ * Seen in live runs: fields that turn red with no word about what to type, and
+ * messages that appear in words but are tied to nothing a screen reader reads.
+ */
+/* v8 ignore start -- @preserve */
+export async function formChecks(): Promise<{ findings: RuntimeFinding[]; forms: number }> {
+  const findings: RuntimeFinding[] = []
+  const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
+  const seen = (el: Element): boolean => {
+    if (el.getClientRects().length === 0) return false
+    for (let node: Element | null = el; node !== null; node = node.parentElement) {
+      const style = getComputedStyle(node)
+      if (style.visibility === 'hidden' || Number(style.opacity) < 0.05) return false
+    }
+    return true
+  }
+  type Field = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement
+  const missing = (form: HTMLFormElement): Field[] => Array.from(form.querySelectorAll<Field>('input, select, textarea')).filter((el) => {
+    if (['hidden', 'submit', 'button', 'reset', 'image'].includes(el.type) || el.disabled) return false
+    if (!el.required && el.getAttribute('aria-required') !== 'true') return false
+    return el instanceof HTMLInputElement && (el.type === 'checkbox' || el.type === 'radio') ? !el.checked : el.value.trim() === ''
+  })
+  const candidates = Array.from(document.querySelectorAll('form')).filter((form) => form.noValidate && form.closest('[role=search]') === null && missing(form).length > 0).slice(0, 3)
+  if (candidates.length === 0) return { findings, forms: 0 }
+
+  const quiet = new Promise<Response>(() => {})
+  try {
+    window.fetch = () => quiet
+    XMLHttpRequest.prototype.send = () => {}
+    navigator.sendBeacon = () => true
+  } catch {
+    // A page that froze these cannot be tried safely.
+    return { findings, forms: 0 }
+  }
+  window.addEventListener('submit', (event) => event.preventDefault())
+
+  // Where a form can answer: in itself, in what its fields point at, and in a
+  // live region anywhere. The rest of the page is left out, because a number
+  // counting up as it scrolls into view would read as an answer.
+  const LIVE = '[role=alert], [role=status], [aria-live], output'
+  const shownText = (form: HTMLFormElement): Set<string> => {
+    const pointed = Array.from(form.querySelectorAll('[aria-describedby], [aria-errormessage]')).flatMap((el) => `${el.getAttribute('aria-describedby') ?? ''} ${el.getAttribute('aria-errormessage') ?? ''}`.split(/\s+/)).map((id) => (id === '' ? null : document.getElementById(id)))
+    const texts = new Set<string>()
+    for (const root of [form, ...Array.from(document.querySelectorAll(LIVE)), ...pointed]) {
+      if (root === null) continue
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+      for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+        const text = (node.nodeValue ?? '').trim()
+        const parent = node.parentElement
+        if (text !== '' && parent !== null && parent.closest('script, style, option') === null && seen(parent)) texts.add(text)
+      }
+    }
+    return texts
+  }
+  // The motion checks leave load animations paused at their start, where a form
+  // that fades in is still invisible: let them end.
+  for (const animation of document.getAnimations()) {
+    try {
+      animation.finish()
+    } catch {
+      // An endless one has no end to jump to.
+    }
+  }
+  let tried = 0
+  for (const form of candidates) {
+    form.scrollIntoView({ block: 'center', behavior: 'instant' })
+    // A form that arrives with motion is still filling in: wait until it holds still.
+    let before = shownText(form)
+    for (let round = 0; round < 8; round++) {
+      await wait(300)
+      const now = shownText(form)
+      const same = now.size === before.size && [...now].every((text) => before.has(text))
+      before = now
+      if (same) break
+    }
+    const button = Array.from(form.querySelectorAll<HTMLButtonElement | HTMLInputElement>('button, input[type=submit]')).find((el) => (el.getAttribute('type') ?? 'submit').toLowerCase() === 'submit')
+    // No submit button, or one the page checks already report as disabled: nothing to press.
+    if (!seen(form) || button === undefined || button.disabled) continue
+    const empty = missing(form)
+    button.click()
+    await wait(700)
+    tried++
+    const fresh = [...shownText(form)].filter((text) => !before.has(text))
+    const name = `"${(button.textContent ?? button.getAttribute('value') ?? '').trim().replace(/\s+/g, ' ').slice(0, 30)}"`
+    const marked = empty.filter((el) => el.getAttribute('aria-invalid') === 'true')
+    if (fresh.length === 0) {
+      const now = marked.length > 0 ? 'the fields are marked invalid, but a colour does not say what to type' : 'no words appear in the form or in a live region'
+      findings.push({ severity: 'medium', check: 'form-errors', message: `the form ${name} says nothing when it is submitted with ${empty.length} required field(s) empty`, detail: `${now}: under each field that fails, write what it needs ("Enter the part name"), set aria-invalid="true" on the field and point its aria-describedby at the message` })
+      continue
+    }
+    const described = empty.some((el) => (el.getAttribute('aria-describedby') ?? '').split(/\s+/).some((id) => {
+      const target = id === '' ? null : document.getElementById(id)
+      return target !== null && seen(target) && (target.textContent ?? '').trim() !== ''
+    }))
+    const announced = Array.from(document.querySelectorAll(LIVE)).some((el) => seen(el) && fresh.some((text) => (el.textContent ?? '').includes(text)))
+    if (marked.length === 0 && !described && !announced) {
+      findings.push({ severity: 'low', check: 'form-errors', message: `the error messages of the form ${name} are tied to nothing, so a screen reader hears no error`, detail: `"${fresh[0]!.slice(0, 50)}" appears, but no field is marked: set aria-invalid="true" on each field that fails and point its aria-describedby at its message` })
+    }
+  }
+  return { findings, forms: tried }
+}
+/* v8 ignore stop -- @preserve */
+
 /**
  * An app paints after load, so a check that runs at load reads an empty page and
  * reports what is missing from it. Waits for visible text, then for the page to
@@ -880,16 +1121,19 @@ async function motionPass(url: string, wantFrames: boolean, signal?: AbortSignal
         { evaluate: `(${paletteChecks.toString()})()`, label: 'palette' },
         { evaluate: `(${chartChecks.toString()})()`, label: 'charts' },
         { evaluate: `(${arrivalChecks.toString()})()`, label: 'arrivals' },
+        // Last: it submits forms, and nothing after it should see the page it leaves.
+        { evaluate: `(${formChecks.toString()})()`, label: 'forms' },
       ],
       stepTimeoutMs: 30_000,
       signal,
     })
     const checked = result.outcomes[1]?.value as ReturnType<typeof motionChecks> | undefined
-    const arrivals = result.outcomes.at(-1)?.value as Awaited<ReturnType<typeof arrivalChecks>> | undefined
-    const charts = result.outcomes.at(-2)?.value as ReturnType<typeof chartChecks> | undefined
-    const palette = result.outcomes.at(-3)?.value as ReturnType<typeof paletteChecks> | undefined
+    const forms = result.outcomes.at(-1)?.value as Awaited<ReturnType<typeof formChecks>> | undefined
+    const arrivals = result.outcomes.at(-2)?.value as Awaited<ReturnType<typeof arrivalChecks>> | undefined
+    const charts = result.outcomes.at(-3)?.value as ReturnType<typeof chartChecks> | undefined
+    const palette = result.outcomes.at(-4)?.value as ReturnType<typeof paletteChecks> | undefined
     const base = {
-      findings: [...(checked?.findings ?? []), ...(charts?.findings ?? []), ...(arrivals?.findings ?? [])],
+      findings: [...(checked?.findings ?? []), ...(charts?.findings ?? []), ...(arrivals?.findings ?? []), ...(forms?.findings ?? [])],
       palette: palette ?? [],
       ...(checked === undefined ? {} : { summary: { animations: checked.animations, transitions: checked.transitions, scrollLinked: checked.scrollLinked } }),
     }
@@ -933,7 +1177,52 @@ export const SCROLL_STEP = `(async () => {
 })()`
 
 /** Opens the page at every tier and merges identical findings across widths. */
-export async function runRuntimeAudit(options: { url: string; cwd: string; viewports?: number[]; motion?: boolean; design?: string; signal?: AbortSignal }): Promise<RuntimeAudit> {
+/** Whether a `:hover` declaration leaves the element where it is: `none`, a zero move, a scale of one. */
+function restsOnHover(property: string, raw: string): boolean {
+  const value = raw.replace(/!important/i, '').trim().toLowerCase()
+  if (/^(none|initial|unset|inherit|revert)$/.test(value)) return true
+  if (value.includes('var(')) return false
+  const numbers = (text: string): number[] => (text.match(/-?\d*\.?\d+/g) ?? []).map(Number)
+  if (property === 'scale') return numbers(value).every(n => n === 1)
+  if (property !== 'transform') return numbers(value).every(n => n === 0)
+  const calls = [...value.matchAll(/([a-z0-9]+)\(([^()]*)\)/g)]
+  return calls.length > 0 && calls.every(([, name, args]) => {
+    const kind = name!.replace(/3d$|[xyz]$/, '')
+    return kind === 'scale' ? numbers(args!).every(n => n === 1) : (kind === 'translate' || kind === 'rotate') && numbers(args!).every(n => n === 0)
+  })
+}
+
+/**
+ * Selectors whose `:hover` rule moves the hovered element itself: a lift, a
+ * grow, a tilt. Read from the stylesheet text, because nothing hovers during an
+ * audit and Chrome refuses `cssRules` for a stylesheet opened from a file.
+ * `.card:hover .arrow` is not reported: what moves there is not what is hovered.
+ */
+export function hoverMoves(css: string): string[] {
+  const found = new Set<string>()
+  for (const [, prelude, body] of css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    if (!prelude!.includes(':hover')) continue
+    const moves = [...body!.matchAll(/(?:^|;)\s*(transform|translate|scale|rotate)\s*:\s*([^;]+)/gi)].some(([, property, raw]) => !restsOnHover(property!.toLowerCase(), raw!))
+    if (!moves) continue
+    for (const part of prelude!.split(/,(?![^(]*\))/)) {
+      const selector = part.trim()
+      const at = selector.lastIndexOf(':hover')
+      if (at === -1 || /[\s>+~]/.test(selector.slice(at + 6).replace(/\([^)]*\)/g, ''))) continue
+      found.add(selector)
+    }
+  }
+  return [...found]
+}
+
+/** The finding for `hoverMoves`, shared by the runtime report and the stylesheet report. */
+export function hoverMoveMessage(selectors: string[]): { message: string; detail: string } {
+  return {
+    message: `${selectors.length} hover rule(s) move the thing the pointer is on, which reads as fake`,
+    detail: `${selectors.slice(0, 3).join(', ')}: on hover change colour, border or shadow, and remove the transform. The motion kit already answers the pointer: a highlight travels between the items of a nav, table or \`data-glide\` group, and a button's hover colour fills from where the pointer came in`,
+  }
+}
+
+export async function runRuntimeAudit(options: { url: string; cwd: string; viewports?: number[]; motion?: boolean; design?: string; css?: string; signal?: AbortSignal }): Promise<RuntimeAudit> {
   assertCaptureScope(options.url, options.cwd)
   const viewports = resolveViewports(options.viewports)
   const merged = new Map<string, RuntimeFinding & { seenAt: number[] }>()
@@ -987,6 +1276,8 @@ export async function runRuntimeAudit(options: { url: string; cwd: string; viewp
 
   const pass = await motionPass(options.url, options.motion === true, options.signal)
   for (const finding of pass.findings) merged.set(`${finding.check}|${finding.message}`, { ...finding, seenAt: [FRAME_VIEWPORT.width] })
+  const lifted = options.css === undefined ? [] : hoverMoves(options.css)
+  if (lifted.length > 0) merged.set('hover-move', { severity: 'low', check: 'hover-move', ...hoverMoveMessage(lifted), seenAt: [FRAME_VIEWPORT.width] })
   const off = options.design === undefined ? [] : offPalette(pass.palette ?? [], options.design)
   if (off.length > 0) {
     merged.set('off-palette', {
@@ -1008,6 +1299,7 @@ export async function runRuntimeAudit(options: { url: string; cwd: string; viewp
     ...(pass.summary === undefined ? {} : { motion: pass.summary }),
     ...(pass.frames === undefined ? {} : { frames: pass.frames }),
     ...(pass.framesNote === undefined ? {} : { framesNote: pass.framesNote }),
+    ...(options.css === undefined ? {} : { hoverChecked: true }),
   }
 }
 
@@ -1046,8 +1338,9 @@ export function formatRuntimeReport(audit: RuntimeAudit): string {
   if (audit.framesNote !== undefined) lines.push(`motion frames: ${audit.framesNote}`)
   // Honesty: these two limits are real, not boilerplate — say them every run.
   lines.push('')
-  const motionChecked = audit.motion === undefined ? '' : 'jank-prone motion, overflow during motion, arrivals on scroll, chart time labels, '
-  lines.push(`checks: overflow, images, names, headings, meta, tap targets (≤480px), focus, contrast (approximate, inherited background), field labels, clipped text, empty space, uneven columns, diagrams, ${motionChecked}reduced-motion fallback, broken text values, colours against DESIGN.md, Vietnamese glyphs and headline marks (Vietnamese pages only), console errors.`)
+  const motionChecked = audit.motion === undefined ? '' : 'jank-prone motion, overflow during motion, arrivals on scroll, chart time labels, what a novalidate form says to an empty submit, '
+  const hoverChecked = audit.hoverChecked === true ? 'hover rules that move things, ' : ''
+  lines.push(`checks: overflow, images, names, headings, meta, tap targets (≤480px), focus, contrast (approximate, inherited background), field labels, submit buttons disabled from the start, clipped text, empty space and empty bands, uneven columns, text on text, diagrams and charts, chart types against their data, ${motionChecked}${hoverChecked}reduced-motion fallback, broken text values, colours against DESIGN.md, Vietnamese glyphs and headline marks (Vietnamese pages only), console errors.`)
   lines.push('not checked: keyboard order — drive the page with web_interact to verify it.')
   return lines.join('\n')
 }

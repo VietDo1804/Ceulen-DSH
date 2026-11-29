@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-recount="off" data-pointer="off">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -42,6 +42,14 @@
     --m-side: 32px;
     --m-arrive: 700ms;
     --m-gap: 70ms;
+    --k-bg: var(--chassis);
+    --k-surface: var(--panel);
+    --k-text: var(--text);
+    --k-muted: var(--text-muted);
+    --k-accent: var(--teal);
+    --k-on-accent: var(--teal-ink);
+    --k-link: var(--teal);
+    --k-rule: var(--border);
   }
   * { box-sizing: border-box; }
   fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
@@ -64,7 +72,11 @@
   .btn:hover { background: var(--text); }
 
   .strip { display: grid; grid-template-columns: repeat(4, 1fr); background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius-md); margin-bottom: var(--space-4); }
-  .strip div { padding: var(--space-4) var(--space-5); }
+  .strip div { min-width: 0; padding: var(--space-4) var(--space-5); display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--space-3); align-items: end; }
+  .strip dt, .strip small { grid-column: 1 / -1; }
+  .strip [data-spark] { margin-bottom: 2px; }
+  .strip .hot [data-spark] { color: var(--warn); }
+  figcaption { margin-top: var(--space-3); color: var(--text-muted); font-size: 0.8125rem; }
   .strip div + div { border-left: 1px solid var(--border); }
   .strip dt { font: 500 0.75rem var(--mono); letter-spacing: 0.04em; color: var(--text-muted); }
   .strip dd { margin: var(--space-1) 0 0; font: 600 1.75rem/1.1 var(--mono); font-variant-numeric: tabular-nums; }
@@ -74,12 +86,6 @@
   .panel { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius-md); padding: var(--space-4) var(--space-5); min-width: 0; }
   .panel h2 { margin: 0 0 var(--space-3); font-size: 0.9375rem; font-weight: 600; }
 
-  .chart svg { display: block; width: 100%; height: 210px; overflow: visible; }
-  .chart path { fill: none; stroke: var(--teal); stroke-width: 2; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
-  .chart line { stroke: var(--warn); stroke-width: 1; stroke-dasharray: 3 4; vector-effect: non-scaling-stroke; }
-  .chart line.base { stroke: var(--grid); stroke-dasharray: none; }
-  .chart [data-axis] { font: 500 0.75rem var(--mono); color: var(--text-muted); height: 1.6em; }
-  .chart .mark { color: var(--warn); }
 
   .regions { width: 100%; border-collapse: collapse; margin-top: var(--space-4); }
   .regions th { text-align: left; font: 500 0.75rem var(--mono); color: var(--text-muted); padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--border); }
@@ -112,6 +118,8 @@
     .regions .hide-s { display: none; }
     .tools button { min-height: 44px; }
   }
+  /* a trend needs room beside its number: below this width the number stands alone */
+  @media (max-width: 1100px) { .strip [data-spark] { display: none; } .strip div { display: block; } }
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
   }
@@ -129,9 +137,9 @@
   </header>
 
   <dl class="strip" data-load>
-    <div><dt>requests / s</dt><dd><span data-count>45.2</span>k</dd></div>
-    <div><dt>p95 latency</dt><dd><span data-count>182</span> ms</dd><small>+64 ms vs 18:00</small></div>
-    <div><dt>error rate</dt><dd><span data-count>0.41</span>%</dd></div>
+    <div><dt>requests / s</dt><dd><span data-count>45.2</span>k</dd><span data-spark="46.4, 31, 22, 24.1, 38.2, 44.6, 45.2" role="img" aria-label="Requests per second, last hour, recovered"></span></div>
+    <div class="hot"><dt>p95 latency</dt><dd><span data-count>182</span> ms</dd><span data-spark="118, 240, 412, 380, 250, 196, 182" role="img" aria-label="p95 latency, last hour, still raised"></span><small>+64 ms vs 18:00</small></div>
+    <div><dt>error rate</dt><dd><span data-count>0.41</span>%</dd><span data-spark="0.08, 1.9, 3.2, 2.4, 0.9, 0.5, 0.41" role="img" aria-label="Error rate, last hour, falling"></span></div>
     <div><dt>regions healthy</dt><dd><span data-count>12</span>/14</dd></div>
   </dl>
 
@@ -139,15 +147,26 @@
     <div>
       <section class="panel chart" data-load>
         <h2>Requests per second, thousands</h2>
-        <div data-axis><span class="mark" data-time="19:10">19:10 · fra-1 drained</span><span class="mark" data-time="19:40">19:40 · recovered</span></div>
-        <svg data-draw data-start="18:00" data-end="20:00" viewBox="0 0 1000 190" preserveAspectRatio="none" role="img" aria-labelledby="rps-title">
-          <title id="rps-title">Requests per second from 18:00 to 20:00, falling to 22 thousand at 19:20 and back to 45 thousand by 20:00</title>
-          <line class="base" x1="0" x2="1000" y1="190" y2="190"/>
-          <line data-time="19:10" y1="0" y2="190"/>
-          <line data-time="19:40" y1="0" y2="190"/>
-          <path data-line d="M0.0,50.6 L83.3,43.8 L166.7,47.2 L250.0,40.4 L333.3,33.6 L416.7,37.0 L500.0,30.2 L583.3,84.6 L666.7,115.2 L750.0,108.4 L833.3,60.8 L916.7,40.4 L1000.0,37.0"/>
-        </svg>
-        <div data-axis><span data-time="18:00">18:00</span><span data-time="18:30">18:30</span><span data-time="19:00">19:00</span><span data-time="19:30">19:30</span><span data-time="20:00">20:00</span></div>
+        <figure data-chart="line" data-height="250">
+          <pre>
+18:00: 43.0k
+18:10: 44.1k
+18:20: 43.6k
+18:30: 44.8k
+18:40: 45.9k
+18:50: 45.3k
+19:00: 46.4k
+19:10: 31.0k
+19:20: 22.0k
+19:30: 24.1k
+19:40: 38.2k
+19:50: 44.6k
+20:00: 45.2k
+mark: 19:10 | fra-1 drained | warn
+mark: 19:40 | recovered | warn
+          </pre>
+          <figcaption>Requests per second across all regions, 10-minute samples.</figcaption>
+        </figure>
       </section>
 
       <fieldset class="tools" aria-label="Region status">
@@ -182,6 +201,6 @@
     </aside>
   </div>
 </main>
-<script src="motion.js"></script>
+<script src="motion.js"></script><script src="chart.js"></script>
 </body>
 </html>
