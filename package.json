@@ -1,6 +1,6 @@
 {
   "name": "ceulen-dsh",
-  "version": "0.2.15",
+  "version": "0.2.16",
   "release": {
     "line": "stable",
     "distTag": "stable"

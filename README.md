@@ -12,6 +12,22 @@ turn off.
 
 [All versions](#changelog) · [release pages](https://github.com/VietDo1804/Ceulen-DSH/releases)
 
+### 0.2.16 — 29 Nov 2026
+
+| | |
+|---|---|
+| **New: charts written as lines** | `<figure data-chart="area">` with lines such as `Mon: 12` becomes a drawn, themed, animated chart: line, area, columns, bars, donut, stack, and a small trend line beside a number. No coordinates and no chart library. [Guide](#pages-and-explainers-ux_kit) |
+| **New: the `launch` preset, and a rebuilt `pipeline-desk`** | A product page that shows the real screen, built in HTML, in a window on a full-width band. The default work screen now has a KPI strip with trends, one chart and a focus tile. 18 presets in all. |
+| **New: palettes by subject** | `launch`, `pipeline-desk` and `swiss` come in several palettes with the same layout and type. A developer tool gets petrol, a clinic pine, a café brick red; a colour word in the request wins. |
+| **Changed: `ux_kit` reads a request for two things** | What it is about, and what is being built. "A landing page for a dental clinic" now gets a page, not a booking screen, and the result names the preset it passed over. |
+| **Changed: motion under the pointer** | One highlight travels between the items of a group, and a button's hover colour fills from where the pointer came in. Nothing lifts, tilts or recounts. |
+| **New: seven `ux_audit` checks** | A chart that did not draw or whose type cannot show its data, an empty band, text on text, a hover rule that moves things, a submit button that starts disabled, and a form that answers an empty submit with a red border and no words. |
+| **Docs: web tools** | What each web and browser tool does, and what it needs on your machine. [Web tools](#web-tools) |
+
+With plain requests and no mention of presets, palettes or audits,
+`deepseek-v4.1-flash` and `gpt-6.2-sol` got the right preset and palette on the
+first `ux_kit` call and ended with both audits passing on six pages.
+
 ### 0.2.15 — 28 Nov 2026
 
 | | |
@@ -19,22 +35,6 @@ turn off.
 | **New: `/ceulen upgrade --apply`** | Updates the bundle from inside the session: it installs the newer version into the profile you are running, then asks for a restart. [Update](#update) |
 | **Fixed: the documented upgrade command** | `dsh plugin --profile tui add ceulen-dsh@latest` stays on the previous version for about a day after a release. The docs and `/ceulen upgrade` now give the exact version, which installs at once. |
 | **Fixed: `/ceulen upgrade` names your profile** | Started as `dsh tui`, it printed `--profile <profile>`. It now reads the short form too. |
-
-### 0.2.14 — 28 Nov 2026
-
-| | |
-|---|---|
-| **Fixed: `delegate` on DSH core 0.2.2-rc.5** | Every call failed with `Cannot read properties of undefined (reading 'id')`, so orchestrator mode could not start a child. **0.2.13 has this bug: update.** |
-| **Fixed: a delegated agent is judged on its task** | The destructive-command gate, the bash redirect and `/ux auto` read the note DSH appends to a brief instead of the brief. A worker now also works at its lead's UX level. |
-| **New: `ux_kit`** | UI work starts with one tool call: it picks a design preset from the words of the request, writes `DESIGN.md` and `tokens.css`, and copies the kit next to the page. `action: "bundle"` makes one HTML file to send. [Guide](#pages-and-explainers-ux_kit) |
-| **New: diagrams written as lines** | `User -> Router: prompt` becomes a laid-out, animated block diagram with Back/Next steps: left to right on a desktop, top to bottom on a phone. |
-| **New: `explainer` preset and `base.css`** | A preset for pages people read (explainers, reports, guides), and a kit file for the focus ring, disabled controls, 44px touch targets and reduced motion. |
-| **Changed: `/ux auto`** | An HTML page to read counts as UI. A request the classifier cannot place is read by its words instead of falling to `keep`. |
-| **Changed: `ux_audit`** | Reads the kit's `tokens.css` and `base.css` beside a stylesheet and the CSS of an HTML page, reports a diagram that failed to draw, and names the tap targets that are too small. |
-
-With plain requests and no mention of presets or audits, `deepseek-v4.1-flash`
-and `gpt-6.1-terra` both called `ux_kit` first and passed the static and runtime
-audit of an explainer on the first run.
 
 ## Contents
 
@@ -106,7 +106,7 @@ DSH has no `tui` template, so the second command installs two things into the
 `dsh plugin`, which runs the package manager inside the profile and mounts
 the bundle there; a plain `npm install ceulen-dsh` only downloads it.
 
-To pin a release, name it: `ceulen-dsh@0.2.15`.
+To pin a release, name it: `ceulen-dsh@0.2.16`.
 
 ### Install a release tarball
 
@@ -116,7 +116,7 @@ then:
 
 ```sh
 npm install -g @deepseek-ai/dsh@0.2.2-rc.5
-dsh plugin --profile tui add @deepseek-harness-tui/dsh-tui@0.20.2 file:/absolute/path/to/ceulen-dsh-0.2.15.tgz
+dsh plugin --profile tui add @deepseek-harness-tui/dsh-tui@0.20.2 file:/absolute/path/to/ceulen-dsh-0.2.16.tgz
 dsh --profile tui
 ```
 
@@ -133,13 +133,13 @@ npm ci --include=dev
 ./release/build.sh
 
 # Install BOTH the TUI app and this bundle into a new profile.
-./release/install.sh --profile tui --with-tui --tarball "$PWD/release/ceulen-dsh-0.2.15.tgz"
+./release/install.sh --profile tui --with-tui --tarball "$PWD/release/ceulen-dsh-0.2.16.tgz"
 dsh --profile tui
 ```
 
 The installer creates the profile under `${DSH_HOME:-$HOME/.dsh}/profiles/tui`
 and does not replace an existing profile's settings. To share the build, send
-`release/ceulen-dsh-0.2.15.tgz`; the other machine needs no clone and no build.
+`release/ceulen-dsh-0.2.16.tgz`; the other machine needs no clone and no build.
 
 ### Develop from a checkout
 
@@ -166,7 +166,7 @@ not hot-reload.
 /ceulen doctor   # compatibility and optional-backend diagnostics
 ```
 
-`/ceulen` shows the release line (`ceulen-dsh 0.2.15 (stable)`), the pinned
+`/ceulen` shows the release line (`ceulen-dsh 0.2.16 (stable)`), the pinned
 Ceulen version, and which modules are mounted. The bundle composes 34 rows.
 
 ### Update
@@ -184,7 +184,7 @@ again to load it; plugin code is not hot-reloaded. Settings and sessions are kep
 From a terminal it is one command as well, with the version written out:
 
 ```sh
-dsh plugin --profile tui add ceulen-dsh@0.2.15
+dsh plugin --profile tui add ceulen-dsh@0.2.16
 ```
 
 `/ceulen upgrade` prints that line with your profile and the current version.
@@ -198,7 +198,7 @@ and `--apply` says so instead of changing where the bundle comes from.
 
 ### Release line
 
-`package.json` carries this bundle's own version (`0.2.15`) plus
+`package.json` carries this bundle's own version (`0.2.16`) plus
 `release: { line: "stable", distTag: "stable" }`. The upstream Ceulen version it
 tracks lives in `upstream.lock.json` (`0.31.0`). The update check follows the
 `stable` npm dist-tag only, and reports `unknown` when that tag is missing
@@ -1167,6 +1167,55 @@ For the stock behaviour, add this to your profile's `cordis.patch.yml`:
 
 Each version has a tarball and checksums on its
 [release page](https://github.com/VietDo1804/Ceulen-DSH/releases), where one exists.
+
+### 0.2.16 — 29 Nov 2026
+
+- **Added:** `kit/chart.js` and `references/chart.md`. A chart is
+  `<figure data-chart="…"><pre>` with `Label: number` lines, plus `series:`,
+  `target:`, `mark:`, `accent:` and `| token` for a status colour;
+  `<span data-spark="…">` is a trend beside a number. The kit refuses lines it
+  could only draw wrong: an `accent:` or `mark:` that is not one of the labels,
+  a line with fewer numbers than the others, a `| token` that `tokens.css` does
+  not define.
+- **Added:** the `launch` preset for a product, pricing or landing page, 18
+  presets in all. `pipeline-desk` is rebuilt, and `ledger`, `instrument-panel`
+  and `bento` draw their charts with the kit.
+- **Added:** palettes. `launch` has pine, tide, ember, petrol and plum,
+  `pipeline-desk` has ember, petrol and plum, `swiss` has pine, tide, petrol and
+  plum, each beside the preset's own. `ux_kit` picks one from a colour word in
+  the request, then from the subject, and writes it into `DESIGN.md` and
+  `tokens.css`; `preset: "launch/tide"` names one. Every palette passes the
+  contrast pairs, the static gates and the runtime audit of its preset.
+- **Changed:** `ux_kit` reads the request against two tables, what it is about
+  and what is being built. When they disagree on work screen against page, the
+  kind that was asked for wins, and the result names the row passed over and
+  the other rows that matched. The recipe in the result names the parts of
+  that kind of page in order.
+- **Changed:** in `launch`, `pipeline-desk` and `swiss` the tokens named after a
+  colour are named after their role: `brand`, `on-brand`, `brand-soft`,
+  `signal`, `brand-text`. A page already built keeps its own `tokens.css` and is
+  not affected.
+- **Changed:** `motion.js` under the pointer. The wave, tilt, recount and redraw
+  are gone. One highlight travels between the items of a nav, a table, a
+  `data-arrive` list, a set of `<details>` or a `data-glide` group, and a
+  button's hover colour fills from the pointer's entry point. No element is
+  added to the page. `data-recount` no longer exists, and `data-pointer="off"`
+  now switches off the highlight and the fill only.
+- **Changed:** in `presets.json`, `kits` (the extra kit files per kind of page)
+  replaces `docKit`.
+- **Added to `ux_audit`:** `chart` (a chart that shows its data lines instead of
+  a drawing), `chart-fit` (a type that cannot show its data, with the type to
+  use), `empty-band`, `text-overlap`, `hover-move`, `submit-disabled`, and
+  `form-errors`: for a form with `novalidate` and a required field empty, the
+  audit presses submit and reports a page that answers with no words, or with
+  words tied to no field. Network calls are replaced before the press, so
+  nothing is sent.
+- **Fixed:** the focus check counted controls inside a hidden parent, so a nav
+  folded away on a phone was reported as controls without a focus indicator.
+- **Docs:** a [Web tools](#web-tools) guide with what each tool does and what it
+  needs.
+- **Release checks:** the pack contract requires `chart.js` and the `launch`
+  preset.
 
 ### 0.2.15 — 28 Nov 2026
 
