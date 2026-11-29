@@ -25,7 +25,7 @@ import { logLine } from '../../core/log.js'
 import { credential } from '../../core/credentials.js'
 import { applyConfig } from '../config/index.js'
 import { applyUpgrade, bootProfile } from './upgrade.js'
-import { compatReport, formatCompat } from '../providers/index.js'
+import { compatReport, formatCompat, registerProviderCompat } from './compat.js'
 
 const execFileAsync = promisify(execFile)
 
@@ -283,7 +283,7 @@ async function doctorText(ctx: PluginContext, agent?: AgentLike): Promise<string
     ['tuiStatus', ctx.get('tuiStatus', false) !== undefined],
     ['tuiThemes', ctx.get('tuiThemes', false) !== undefined],
   ] as const
-  const envNames = ['MUNIN_API_KEY', 'ROUTER_API_KEY', 'ROUTER_BASE_URL', 'ZAI_ANTHROPIC_API_KEY', 'ZAI_API_KEY', 'BRAVE_API_KEY', 'GITHUB_TOKEN']
+  const envNames = ['MUNIN_API_KEY', 'ZAI_ANTHROPIC_API_KEY', 'ZAI_API_KEY', 'BRAVE_API_KEY', 'GITHUB_TOKEN']
   const env = envNames.map(name => {
     if ((process.env[name] ?? '') !== '') return `${name}=set`
     return `${name}=${credential(name).value !== undefined ? 'stored' : 'unset'}`
@@ -433,6 +433,7 @@ export const name = 'ceulen-status'
 export const inject = ['commands']
 
 export function apply(ctx: PluginContext): void {
+  registerProviderCompat(ctx)
   registerCommandSafe(ctx, {
     name: 'ceulen',
     description: 'Ceulen bundle status, upstream releases, modules and diagnostics',

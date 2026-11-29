@@ -42,14 +42,8 @@
       name: 'ceulen-dsh/modules/repair'
     - id: ceulen-themes
       name: 'ceulen-dsh/modules/themes'
-    - id: ceulen-router
-      name: 'ceulen-dsh/modules/providers'
-      config:
-        target: router
     - id: ceulen-zai
       name: 'ceulen-dsh/modules/providers'
-      config:
-        target: zai
     - id: ceulen-web
       name: 'ceulen-dsh/modules/web'
     - id: ceulen-a2a

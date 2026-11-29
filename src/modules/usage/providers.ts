@@ -334,52 +334,12 @@ export const codexAdapter: UsageAdapter = {
   },
 }
 
-// ---------------------------------------------------------------------------
-// Router (generic /usage JSON)
-// ---------------------------------------------------------------------------
-
-export const routerAdapter: UsageAdapter = {
-  id: 'router',
-  displayName: 'Router',
-  async fetchUsage() {
-    try {
-      const base = process.env.ROUTER_BASE_URL ?? process.env.NINE_ROUTER_BASE_URL
-      const key = credential('ROUTER_API_KEY', 'NINE_ROUTER_API_KEY')
-      if (base === undefined || base.trim().length === 0) throw new Error('missing ROUTER_BASE_URL')
-      if (key.value === undefined) throw new Error('missing ROUTER_API_KEY (env or DSH credential)')
-      const tenant = base.replace(/\/$/, '')
-      const body = (await requestJson(`${tenant}/usage`, { Authorization: `Bearer ${key.value}` })) as {
-        windows?: Record<string, { remaining_pct?: number; reset_at?: number }>
-        credits?: { balance?: number; currency?: string }
-        plan?: string
-      }
-      const toWindow = (entry: { remaining_pct?: number; reset_at?: number } | undefined) => windowFromRemaining(entry?.remaining_pct, entry?.reset_at)
-      const account: UsageAccount = {
-        accountLabel: tenant.replace(/^https?:\/\//, ''),
-        plan: firstString(body.plan) ?? 'Router usage',
-        fiveHour: toWindow(body.windows?.session),
-        weekly: toWindow(body.windows?.weekly),
-        monthly: toWindow(body.windows?.monthly),
-        monthlyCredits: typeof body.credits?.balance === 'number' ? body.credits.balance : undefined,
-        creditsCurrency: firstString(body.credits?.currency),
-      }
-      if (account.fiveHour === undefined && account.weekly === undefined && account.monthly === undefined && account.monthlyCredits === undefined) {
-        throw new Error('router /usage returned no windows or credits')
-      }
-      return { providerDisplayName: 'Router', accounts: [account], activeAccount: account, fetchedAt: Date.now() }
-    } catch (error) {
-      return { providerDisplayName: 'Router', accounts: [], fetchedAt: Date.now(), error: redactedError(error, 'Router') }
-    }
-  },
-}
-
 export const ADAPTERS: readonly UsageAdapter[] = [
   openCodeGoAdapter,
   zaiAdapter,
   zaiCodingCnAdapter,
   commandCodeAdapter,
   codexAdapter,
-  routerAdapter,
 ]
 
 export function adapterFor(providerId: string | undefined): UsageAdapter | undefined {
@@ -390,7 +350,6 @@ export function adapterFor(providerId: string | undefined): UsageAdapter | undef
   if (normalized === 'zai-coding-cn') return zaiCodingCnAdapter
   if (normalized === 'commandcode' || normalized === 'command-code') return commandCodeAdapter
   if (normalized === 'openai-codex' || normalized === 'codex') return codexAdapter
-  if (normalized === 'router') return routerAdapter
   return undefined
 }
 
@@ -402,7 +361,6 @@ export function configuredAdapters(): UsageAdapter[] {
       case 'zai-coding-cn': return credential('ZAI_CODING_CN_API_KEY').value !== undefined
       case 'commandcode': return credential('COMMAND_CODE_API_KEY', 'COMMANDCODE_API_KEY').value !== undefined
       case 'openai-codex': return codexAuth().token !== undefined
-      case 'router': return credential('ROUTER_API_KEY', 'NINE_ROUTER_API_KEY').value !== undefined
       default: return false
     }
   })

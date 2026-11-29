@@ -81,7 +81,7 @@ Optional backends stay fail-open — install them only for the features you use:
 `gh` (GitHub tools), `sg`/ast-grep (structural search), `rtk` (command rewriting),
 Serena (MCP), Chrome/Chromium (`web_screenshot`, `web_pdf`, `web_interact` and the
 browser half of `ux_audit`; set `CHROME_PATH` when it is not on `PATH`), a Munin
-server, a Brave Search key (`web_search`), an OpenAI-compatible router, A2A peers.
+server, a Brave Search key (`web_search`), A2A peers.
 `/web-status` shows what the web tools found on the machine; the main README
 lists what each one does and needs.
 
@@ -95,7 +95,7 @@ cd release && sha256sum -c SHA256SUMS
 
 `lib/` (compiled modules + 104 themes + vendored Ceulen files), `skills/`
 (20 skill packs), `scripts/` (TUI patches, sync/parity tooling),
-`cordis.patch.yml` (34 composed rows), `parity.json`, `README.md`,
+`cordis.patch.yml` (33 composed rows), `parity.json`, `README.md`,
 LICENSE/NOTICE. `devDependencies` are not needed at runtime and are not
 installed. `node scripts/check-pack.mjs` asserts that the tarball holds these
 and none of what stays on the development machine (`src/`, `test/`, `docs/`,

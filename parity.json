@@ -19,11 +19,10 @@
     {
       "name": "router",
       "category": "Providers",
-      "status": "config",
-      "dsh": "llm-pi-ai OpenAI-compatible provider route; /router-status and /router-model; /provider-compat; the DeepSeek recipe pins supportsToolChoice=false, requiresReasoningContentForToolCalls and requiresAssistantContentForToolCalls, and /ceulen doctor names any missing flag per active route",
+      "status": "native",
+      "dsh": "an OpenAI-compatible route is declared under llm-pi-ai in the profile; the bundle adds nothing to it",
       "phase": 3,
-      "notes": "No provider adapter is reimplemented; the route is declared through the native multi-provider adapter.",
-      "rowId": "ceulen-router"
+      "notes": "The bundle row (/router-status, /router-model and a generic router adapter in /usage) was removed after 0.2.16: it only printed a recipe for DSH's own provider config. /provider-compat and the compat lines of /ceulen doctor (the DeepSeek recipe pins supportsToolChoice=false, requiresReasoningContentForToolCalls and requiresAssistantContentForToolCalls) are registered by the status row."
     },
     {
       "name": "zai",
@@ -56,7 +55,7 @@
       "name": "usage",
       "category": "Appearance",
       "status": "port",
-      "dsh": "/usage subscription windows + credits (OpenCode Go, Z.AI, Z.AI CN, Command Code, Codex, generic router); model-gated footer segment via the native dsh-tui 0.17.0 field (legacy patch for 0.16.1)",
+      "dsh": "/usage subscription windows + credits (OpenCode Go, Z.AI, Z.AI CN, Command Code, Codex); model-gated footer segment via the native dsh-tui 0.17.0 field (legacy patch for 0.16.1)",
       "phase": 4,
       "notes": "OAuth record discovery is not ported; env/DSH-credential refs are supported.",
       "rowId": "ceulen-usage"

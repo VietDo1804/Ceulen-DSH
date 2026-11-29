@@ -77,8 +77,8 @@ first `ux_kit` call and ended with both audits passing on six pages.
 - On Windows, run the commands below in WSL.
 
 Optional backends, each needed only for its own feature: `gh`, `sg`/`ast-grep`,
-`rtk`, Serena, Chrome or Chromium, a Munin server, a Brave Search key, an
-OpenAI-compatible router, A2A peers.
+`rtk`, Serena, Chrome or Chromium, a Munin server, a Brave Search key, A2A
+peers.
 
 The web and browser tools are the ones most people want on day one. Reading
 pages needs nothing; `web_screenshot`, `web_pdf`, `web_interact` and the
@@ -167,7 +167,7 @@ not hot-reload.
 ```
 
 `/ceulen` shows the release line (`ceulen-dsh 0.2.16 (stable)`), the pinned
-Ceulen version, and which modules are mounted. The bundle composes 34 rows.
+Ceulen version, and which modules are mounted. The bundle composes 33 rows.
 
 ### Update
 
@@ -512,8 +512,8 @@ Every area below is a module. `/ceulen modules` lists them, and
 |---|---|
 | Memory | [Munin long-term memory](#long-term-memory-munin): `munin_search`, `munin_get`, `munin_store` and eight more tools, a Memory Protocol in the prompt, `/munin-status`, an optional failover server |
 | Steering | model-family prompt hints and `/steering`; extra tool habits for DeepSeek flash routes only |
-| Providers | `/router-status`, `/router-model`, `/zai`, `/provider-compat` with ready provider recipes |
-| Usage | `/usage`: subscription windows and credits for OpenCode Go, Z.AI, Command Code, Codex and a generic router, plus a footer segment |
+| Providers | `/zai` and `/provider-compat`, with ready provider recipes |
+| Usage | `/usage`: subscription windows and credits for OpenCode Go, Z.AI, Command Code and Codex, plus a footer segment |
 | Context | `/context`: a colored grid of what fills the context window, by category |
 | UX | `/ux off\|lite\|strict\|auto` design guidance, `ux_kit` (picks a design preset from the request, writes `DESIGN.md`, tokens and the motion, state and diagram kit files; bundles a page into one HTML file) and `ux_audit` (static checks, six viewports, screenshots, motion checks) |
 | Themes | 104 Ceulen Pi themes converted to DSH themes (`ceulen-<name>`), plus the `skins` and `thread` UI styles |
@@ -596,7 +596,6 @@ settings file:
 
 ```sh
 export MUNIN_API_KEY=... MUNIN_PROJECT=...
-export ROUTER_BASE_URL=... ROUTER_API_KEY=...
 export ZAI_ANTHROPIC_API_KEY=...
 export GITHUB_TOKEN=...          # optional, for upstream release notes
 ```
@@ -742,7 +741,6 @@ Credentials resolve from the environment first, then the DSH credential store:
 ```text
 OPENCODE_GO_API_KEY   ZAI_ANTHROPIC_API_KEY / ZAI_API_KEY
 COMMAND_CODE_API_KEY  OPENAI_CODEX_ACCESS_TOKEN + OPENAI_CODEX_ACCOUNT_ID
-ROUTER_BASE_URL + ROUTER_API_KEY
 ```
 
 The refresh interval is five minutes (`usage.intervalMinutes`). A failed fetch

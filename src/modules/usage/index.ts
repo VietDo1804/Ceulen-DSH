@@ -311,7 +311,7 @@ export function apply(ctx: PluginContext): void {
         if (adapters.length === 0) {
           return {
             kind: 'error',
-            text: 'No subscription provider credentials found. Set OPENCODE_GO_API_KEY, ZAI_API_KEY, COMMAND_CODE_API_KEY, or ROUTER_API_KEY/ROUTER_BASE_URL (env or ~/.dsh/.credentials.yaml).',
+            text: 'No subscription provider credentials found. Set OPENCODE_GO_API_KEY, ZAI_API_KEY or COMMAND_CODE_API_KEY (env or ~/.dsh/.credentials.yaml).',
           }
         }
         for (const adapter of adapters) {
