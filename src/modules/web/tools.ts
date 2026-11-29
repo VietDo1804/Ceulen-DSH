@@ -19,7 +19,7 @@ import {
 import { ignoredNote, normalizeInteractArgs, normalizeScreenshotArgs } from './args.js'
 import { assertCaptureScope, IMAGE_RESULT_SCHEMA, imageRender, savePdfFile, saveScreenshot } from './capture.js'
 import { FALLBACK_FETCH_PROVIDER_ID, fetchPage, fetchHtmlPage } from './fetch.js'
-import { webProviders } from './providers.js'
+import { searchStatus, webProviders } from './providers.js'
 import { htmlToText } from './text.js'
 
 // Both schemas let undeclared keys through (third argument): the aliases models
@@ -314,7 +314,8 @@ export function registerWebTools(ctx: PluginContext): void {
         `fetch fallback provider: ${webProviders.fallback ? `registered (${FALLBACK_FETCH_PROVIDER_ID}: DeepSeek Markdown, local HTTP on failure)` : 'not registered'}`,
         `BRAVE_API_KEY: ${braveStatus}`,
         `chat: chatgpt ${chatGptStatus}; gateway ${chatConfig === null ? 'not configured' : chatConfig.baseUrl}`,
-        'Pin search with web.searchProvider=brave and fetch with web.fetchProvider=deepseek-fetch-fallback in the profile patch; without a pin a single usable provider auto-selects.',
+        await searchStatus(ctx),
+        'To search with Brave, pin web.searchProvider=brave in the profile patch; with the pin and no key, searches go to DeepSeek\'s own search. Pin web.fetchProvider=deepseek-fetch-fallback for the Markdown fetch.',
         'Ceulen extras available here: web_extract, web_map, web_screenshot, web_pdf, web_interact, web_chat, web_image, web_status.',
         `Chrome: ${findChromeBinary() ?? 'not found (set CHROME_PATH)'}`,
         `image: ${chatGptStatus}${loadImageApiConfig().zai === undefined ? '' : ' + zai'}${loadImageApiConfig().custom === undefined ? '' : ' + custom'} via web_image`,

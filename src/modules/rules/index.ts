@@ -4,6 +4,8 @@ import { ceulenHome } from '../../core/paths.js'
 import { asRecord, ceulenTool, clampText, objectSchema, registerCommandSafe, registerPromptSection, registerToolSafe, cwdOf } from '../../core/tools.js'
 import { logLine } from '../../core/log.js'
 import { clearRuleCache, displayPath, loadRules, type LoadedRule, type RuleModel } from '../../vendor/ceulen/rules/rules.js'
+import { ASK_TOOLS, userTextOf } from '../../core/user-words.js'
+import { allowedByAnswer, redactSearchResult, secretDenyReason, SecretGrants, secretInCall } from './secrets.js'
 
 export const name = 'ceulen-rules'
 export const inject = ['tools', 'commands', 'systemPrompt']
@@ -135,6 +137,64 @@ export function apply(ctx: PluginContext): void {
     },
   })
 
+  // Secret-file guard: a call that names a credentials file waits for the user.
+  const grants = new SecretGrants()
+  ctx.on('session/event', (session: { id?: unknown; header?: { parentSession?: string; origin?: string } } | undefined, event: { type?: string; data?: unknown } | undefined) => {
+    if (session?.id === undefined) return
+    const id = String(session.id)
+    grants.parent(id, session.header?.parentSession, session.header?.origin)
+    // A brief is written by a model: only a session the user talks to counts.
+    if (event?.type !== 'agent/inbox/spliced' || grants.delegated(id)) return
+    const text = userTextOf(event.data)
+    if (text !== undefined) grants.request(id, text)
+  })
+  ctx.on('agent/disposed', (payload: { agent?: { session?: { id?: unknown } } } | undefined) => {
+    const id = payload?.agent?.session?.id
+    if (id !== undefined) grants.forget(String(id))
+  })
+  ctx.on('tools/post-execute', async (exec: { name?: string; arguments?: unknown; agent?: { session?: { id?: unknown } } }, result: { isError?: boolean; value?: unknown; content?: unknown }, next: () => Promise<unknown>) => {
+    const decision = await next() as { kind?: string; content?: unknown; value?: unknown } | undefined
+    const id = exec?.agent?.session?.id
+    if (id !== undefined && exec.name !== undefined && ASK_TOOLS.has(exec.name) && result?.isError !== true) {
+      const allowed = allowedByAnswer(exec.arguments, result?.value)
+      if (allowed.length > 0) {
+        grants.grant(String(id), allowed)
+        logLine('rules', `secret guard: the user allowed ${allowed.join(', ')}`)
+      }
+    }
+    // A search that named no file may still have printed lines of one.
+    if (id === undefined || exec.name === undefined || result?.isError === true || loadSettingsSync().rules.secrets !== 'ask') return decision
+    if (decision !== undefined && (decision.kind !== 'accept' || decision.content !== undefined || decision.value !== undefined)) return decision
+    try {
+      const session = String(id)
+      const redacted = redactSearchResult(exec.name, result ?? {}, needle => grants.allowed(session, needle))
+      if (redacted === undefined) return decision
+      logLine('rules', `secret guard took ${redacted.count} line(s) of a credentials file out of a ${exec.name} result`)
+      return { ...(decision ?? {}), kind: 'accept', ...(redacted.value !== undefined ? { value: redacted.value } : { content: redacted.content }) }
+    } catch (error) {
+      logLine('rules', `secret guard could not check a ${exec.name} result: ${error instanceof Error ? error.message : String(error)}`)
+      return decision
+    }
+  })
+  ctx.on('tools/pre-execute', async (exec: { name?: string; arguments?: unknown; agent?: { session?: { id?: unknown; header?: { parentSession?: string; origin?: string } } } }, next: () => Promise<unknown>) => {
+    const mode = loadSettingsSync().rules.secrets
+    const tool = typeof exec?.name === 'string' ? exec.name : ''
+    if (mode === 'off' || tool === '') return next()
+    const hit = secretInCall(tool, exec.arguments)
+    if (hit === undefined) return next()
+    const id = exec.agent?.session?.id
+    // A call with no session has nobody to ask: log it and let it run.
+    if (mode === 'audit' || id === undefined) {
+      logLine('rules', `secret guard matched ${tool} (${id === undefined ? 'no session' : mode}): ${clampText(hit.path, 160)}`)
+      return next()
+    }
+    const session = String(id)
+    grants.parent(session, exec.agent?.session?.header?.parentSession, exec.agent?.session?.header?.origin)
+    if (grants.allowed(session, hit.needle)) return next()
+    logLine('rules', `secret guard held ${tool}: ${clampText(hit.path, 160)}`)
+    return { kind: 'deny', reason: secretDenyReason(tool, hit, grants.delegated(session)) }
+  })
+
   // Behaviour-scoped guards: a rule with `when-*` directives is checked here
   // instead of costing prompt bytes. `audit` never blocks; `enforce` denies
   // only rules that opted into `when-action: deny`.
@@ -203,7 +263,11 @@ export function apply(ctx: PluginContext): void {
       }
       if (action !== 'status') return { kind: 'error', text: 'usage: /rules [status|reload]' }
       const model = loadRules(currentCwd, ceulenHome(), true)
-      return { kind: 'success', text: clampText(statusText(model, currentCwd, loadSettingsSync().rules.guards)) }
+      const rules = loadSettingsSync().rules
+      const secrets = rules.secrets === 'ask'
+        ? 'Secret files: ask — a call that names .env, ~/.ssh or a saved login waits until you allow that file.'
+        : `Secret files: ${rules.secrets}${rules.secrets === 'audit' ? ' — matches are logged, nothing is held.' : ''}`
+      return { kind: 'success', text: clampText(`${statusText(model, currentCwd, rules.guards)}\n${secrets}`) }
     },
   })
 }

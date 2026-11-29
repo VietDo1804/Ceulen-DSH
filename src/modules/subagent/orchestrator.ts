@@ -38,13 +38,17 @@
 import { AsyncResource } from 'node:async_hooks'
 import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import type { AgentLike, PluginContext } from '../../core/types.js'
 import { cwdOf, errorMessage, registerCommandSafe, registerPromptSection } from '../../core/tools.js'
 import { logLine } from '../../core/log.js'
+import { ceulenHome } from '../../core/paths.js'
+import { openSnapshotRepo, snapshotTree, treeChanges, type SnapshotRepo } from '../../core/git-snapshot.js'
 import { agentRoute } from '../../core/route.js'
 import { EDITING, editedPaths } from './nudge.js'
-import { briefTasks, childState, runningEntries, team } from './team.js'
+import { briefTasks, childState, runningEntries, team, type CheckpointRow } from './team.js'
+import { reportFindings, scopeLines, treeNotice, unreported } from './scope.js'
 import { DATED_PLAN, PLAN_FILE, PLAN_SHAPE, planDate, readPlan, type LeadPlan, type PlanTask } from './leadplan.js'
 import { planAdviser } from '../advisor/plan-review.js'
 
@@ -246,10 +250,22 @@ export interface OrchestratorOptions {
   resume?(lead: AgentLike, childId: string, text: string): Promise<unknown>
 }
 
-export function checkpointText(children: readonly { role: string; label: string; state: string; id: string }[]): string {
+/** A message that carries a handoff report: one of its labels opens a line. */
+const HANDOFF_LABEL = /^[\s>*#-]*(?:\*\*|__)?(?:STATUS|CHANGED|BLOCKERS)(?:\*\*|__)?\s*:/m
+
+/** The text blocks of an `assistant/message` event. */
+function assistantText(data: unknown): string | undefined {
+  const content = (data as { message?: { content?: unknown } } | undefined)?.message?.content
+  if (!Array.isArray(content)) return undefined
+  const text = content.flatMap(block => (typeof block === 'object' && block !== null && (block as { type?: unknown }).type === 'text' && typeof (block as { text?: unknown }).text === 'string' ? [(block as { text: string }).text] : [])).join('\n')
+  return text.trim() === '' ? undefined : text
+}
+
+export function checkpointText(children: readonly { role: string; label: string; state: string; id: string }[], findings: readonly string[] = []): string {
   const head = [
     `Checkpoint: this wave has settled (${children.length} ${children.length === 1 ? 'child' : 'children'}).`,
     ...children.map(child => `- ${child.role} · ${child.label} · ${child.state} · ${child.id}`),
+    ...scopeLines(findings),
   ]
   // A survey is not a diff: "confirm the evidence" read as "read it all again"
   // made a lead repeat its scout's reads, which is the work the scout saved.
@@ -312,6 +328,48 @@ function toolInput(raw: unknown): Record<string, unknown> | undefined {
 export function installOrchestrator(ctx: PluginContext, options: OrchestratorOptions = {}): Orchestration {
   // Keyed by lead session id; `agent/disposed`, `off` and plugin disposal clear it.
   const leads = new Map<string, Lead>()
+  /** Working-tree snapshot taken when a lead's wave opened. */
+  const waveTrees = new Map<string, { wave: number; root: string; pending: Promise<{ repo: SnapshotRepo; tree: string } | undefined> }>()
+  const snapshotState = (id: string): string => join(ceulenHome(), 'team-snapshots', id.replace(/[^\w.-]/g, '_'))
+  team.onWaveOpen = (id, wave) => {
+    const cwd = leads.get(id)?.agent.session?.header?.cwd
+    if (typeof cwd !== 'string' || cwd === '') return
+    const pending = (async () => {
+      const repo = await openSnapshotRepo(cwd, snapshotState(id))
+      const tree = repo === undefined ? undefined : await snapshotTree(repo)
+      const held = waveTrees.get(id)
+      if (repo !== undefined && held !== undefined && held.wave === wave) held.root = repo.root
+      return repo === undefined || tree === undefined ? undefined : { repo, tree }
+    })().catch(() => undefined)
+    waveTrees.set(id, { wave, root: cwd, pending })
+  }
+  ctx.effect(() => () => {
+    team.onWaveOpen = undefined
+    waveTrees.clear()
+  }, 'ceulen orchestrator wave snapshots')
+  const treeCheck = async (id: string, started: { pending: Promise<{ repo: SnapshotRepo; tree: string } | undefined> }, wave: readonly CheckpointRow[], cwd: string | undefined): Promise<void> => {
+    try {
+      const start = await started.pending
+      if (start === undefined) return
+      const end = await snapshotTree(start.repo)
+      if (end === undefined) return
+      const actual = (await treeChanges(start.repo, start.tree, end)).map(change => change.path)
+      const missing = unreported(actual, wave, cwd, start.repo.root)
+      if (missing.length === 0) return
+      const lead = leads.get(id)
+      if (lead === undefined) return
+      const silent = wave.filter(child => child.changed === undefined && child.scope?.readOnly !== true)
+      lead.agent.inject({
+        id: randomUUID(),
+        role: 'user',
+        content: [{ type: 'text', text: treeNotice(missing, silent) }],
+        source: { kind: 'ceulen-orchestrator', form: 'notice', summary: `scope: ${missing.length} unreported` },
+      })
+      logLine('subagent', `orchestrator scope check: ${missing.length} changed file(s) in no report`)
+    } catch (error) {
+      logLine('subagent', `working-tree scope check failed: ${errorMessage(error)}`)
+    }
+  }
   // A child can end before `startActivation` hands its id back.
   const endedEarly = new Map<string, string>()
   // The transport failure that ended a child's last turn, by child id.
@@ -341,6 +399,8 @@ export function installOrchestrator(ctx: PluginContext, options: OrchestratorOpt
     const id = sessionId(agent)
     if (id === undefined || !leads.delete(id)) return
     team.close(id)
+    waveTrees.delete(id)
+    void rm(snapshotState(id), { recursive: true, force: true }).catch(() => undefined)
     if (shown !== id) return
     shown = undefined
     paintFooter(false)
@@ -350,18 +410,31 @@ export function installOrchestrator(ctx: PluginContext, options: OrchestratorOpt
     const wave = lead === undefined ? undefined : team.checkpoint(id, Date.now())
     if (lead === undefined || wave === undefined) return
     const count = team.get(id)?.checkpoints ?? 0
+    const cwd = lead.agent.session?.header?.cwd
+    const started = waveTrees.get(id)
+    waveTrees.delete(id)
+    let findings: string[] = []
+    try {
+      findings = reportFindings(wave, cwd, started?.root)
+    } catch (error) {
+      logLine('subagent', `scope check failed: ${errorMessage(error)}`)
+    }
     try {
       lead.agent.inject({
         id: randomUUID(),
         role: 'user',
-        content: [{ type: 'text', text: checkpointText(wave) }],
+        content: [{ type: 'text', text: checkpointText(wave, findings) }],
         // Never source.kind 'user': that would fake a human prompt.
         source: { kind: 'ceulen-orchestrator', form: 'notice', summary: `checkpoint: ${wave.length} settled` },
       })
-      logLine('subagent', `orchestrator checkpoint ${count}: ${wave.map(child => `${child.role} ${child.state}`).join(', ')}`)
+      logLine('subagent', `orchestrator checkpoint ${count}: ${wave.map(child => `${child.role} ${child.state}`).join(', ')}${findings.length === 0 ? '' : ` · ${findings.length} scope finding(s)`}`)
     } catch (error) {
       logLine('subagent', `orchestrator checkpoint failed: ${errorMessage(error)}`)
     }
+    // The reports are a child's word; the working tree is what happened. The
+    // comparison needs git, so it follows as its own notice, and only when
+    // the tree holds a change no report names.
+    if (started !== undefined && started.wave === wave[0]?.wave) void treeCheck(id, started, wave, cwd)
   }
   /**
    * A child whose reply was cut by the transport runs again instead of
@@ -636,6 +709,14 @@ export function installOrchestrator(ctx: PluginContext, options: OrchestratorOpt
       const failure = transportFailure(event?.data)
       if (failure === undefined) cut.delete(id)
       else cut.set(id, failure)
+      return
+    }
+    // The handoff report is the child's last message. `subagent/end` does not
+    // always carry it (DSH 0.2.2-rc.5 delivers the final answer on its own
+    // path), so it is read here, where every assistant message passes.
+    if (type === 'assistant/message') {
+      const text = assistantText(event?.data)
+      if (text !== undefined && HANDOFF_LABEL.test(text)) team.report(id, text)
       return
     }
     if (called !== 'send_message') return

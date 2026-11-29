@@ -76,6 +76,8 @@
       name: 'ceulen-dsh/modules/goal-retry'
     - id: ceulen-notebooklm
       name: 'ceulen-dsh/modules/notebooklm'
+    - id: ceulen-rewind
+      name: 'ceulen-dsh/modules/rewind'
 
 # Where DSH keeps a tool result that was too large for the prompt
 # (spill-local). Its default is a fresh directory under the OS temp directory,

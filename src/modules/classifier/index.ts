@@ -42,7 +42,7 @@ export function isRisky(command: string): boolean {
  * anything the scan does flag, and the sandbox/approval boundary is the one
  * that actually contains a determined caller.
  */
-const SQL_DESTRUCTIVE = /\b(drop|truncate)\s+(table|database)\b/i
+const SQL_DESTRUCTIVE = /\b(drop|truncate)\s+(table|database|schema)\b/i
 const SHORT_FLAG = (letter: string): RegExp => new RegExp(`(?:^|\\s)-(?!-)[A-Za-z]*${letter}[A-Za-z]*(?=\\s|$)`)
 const LONG_FLAG = (name: string): RegExp => new RegExp(`(?:^|\\s)${name}(?=\\s|$)`)
 
@@ -68,11 +68,15 @@ function rmDestructive(command: string): boolean {
   return false
 }
 
-/** `git reset --hard`, `git clean` with force+ignored, and force pushes. */
+/**
+ * `git reset --hard`, `git clean` with force, force pushes, and the commands
+ * that delete a branch, a stash, a worktree or the history that would bring
+ * them back.
+ */
 function gitDestructive(command: string): boolean {
   for (const match of command.matchAll(/\bgit\b([^;|&\n]*)/gu)) {
     const rest = (match[1] ?? '').replace(/["']/g, '')
-    const sub = /(?:^|\s)(reset|clean|push|checkout|restore|switch)\b/.exec(rest)
+    const sub = /(?:^|\s)(reset|clean|push|checkout|restore|switch|branch|stash|worktree|reflog|update-ref|filter-branch|filter-repo)(?=\s|$)/.exec(rest)
     if (sub === null) continue
     const args = rest.slice(sub.index + sub[0].length)
     if (sub[1] === 'reset' && LONG_FLAG('--hard').test(args)) return true
@@ -89,13 +93,48 @@ function gitDestructive(command: string): boolean {
     if (sub[1] === 'push') {
       if (/(?:^|\s)--force/.test(args) || hasFlag(args, 'f')) return true
       if (/(?:^|\s)\+\S/.test(args)) return true // +<refspec> is a force push
+      // Deleting a remote branch or tag, in each spelling, and the two modes
+      // that delete whatever the remote has and the local side lacks.
+      if (/(?:^|\s)(?:--delete|--mirror|--prune)(?=\s|$)/.test(args) || hasFlag(args, 'd')) return true
+      if (/(?:^|\s):[^\s:]+(?=\s|$)/.test(args)) return true // `:branch` deletes it
     }
+    // `-D` drops a branch with unmerged commits; `-d` refuses to, so it stays.
+    if (sub[1] === 'branch' && (hasFlag(args, 'D') || ((hasFlag(args, 'd') || LONG_FLAG('--delete').test(args)) && (hasFlag(args, 'f') || LONG_FLAG('--force').test(args))))) return true
+    if (sub[1] === 'stash' && /^\s*(?:drop|clear)(?=\s|$)/.test(args)) return true
+    if (sub[1] === 'worktree' && /^\s*remove(?=\s|$)/.test(args) && (hasFlag(args, 'f') || LONG_FLAG('--force').test(args))) return true
+    // The reflog is the way back from most of the above.
+    if (sub[1] === 'reflog' && /^\s*(?:expire|delete)(?=\s|$)/.test(args)) return true
+    if (sub[1] === 'update-ref' && hasFlag(args, 'd')) return true
+    if (sub[1] === 'filter-branch' || sub[1] === 'filter-repo') return true
+  }
+  return false
+}
+
+/**
+ * Deletion and overwrite outside `rm -rf` and git: bulk deletes that take
+ * their targets from another command, sync modes that delete, raw device
+ * writes, and container volumes.
+ */
+function otherDestructive(command: string): boolean {
+  const text = command.replace(/["']/g, '')
+  // Each test stays inside one simple command (`[^;|&\n]*`).
+  if (/\bfind\b[^;|&\n]*\s-(?:delete|exec(?:dir)?\s+(?:\S*\/)?rm)(?=\s|$)/.test(text)) return true
+  if (/\b(?:xargs|parallel)\b[^;|&\n]*\s(?:\S*\/)?(?:rm|shred|unlink)(?=\s|$)/.test(text)) return true
+  if (/\brsync\b[^;|&\n]*\s--(?:delete(?:-[a-z-]+)?|remove-source-files)(?=\s|$)/.test(text)) return true
+  if (/(?:^|[\s;|&(])(?:\S*\/)?(?:shred|wipefs|blkdiscard|mkfs(?:\.[a-z0-9]+)?)(?=\s|$)/.test(text)) return true
+  if (/\bdd\b[^;|&\n]*\sof=\/dev\/(?!null\b|zero\b|stdout\b|stderr\b|fd\/)/.test(text)) return true
+  if (/>\s*\/dev\/(?:sd|hd|vd|xvd|nvme|mmcblk|disk|rdisk|dm-|loop)/.test(text)) return true
+  for (const match of text.matchAll(/\bdocker\b([^;|&\n]*)/gu)) {
+    const rest = match[1] ?? ''
+    if (/(?:^|\s)volume\s+(?:rm|prune)(?=\s|$)/.test(rest)) return true
+    if (/(?:^|\s)system\s+prune(?=\s|$)/.test(rest) && LONG_FLAG('--volumes').test(rest)) return true
+    if (/(?:^|\s)(?:compose\s+)?down(?=\s|$)/.test(rest) && (hasFlag(rest, 'v') || LONG_FLAG('--volumes').test(rest))) return true
   }
   return false
 }
 
 export function isIrreversible(command: string): boolean {
-  return rmDestructive(command) || gitDestructive(command) || SQL_DESTRUCTIVE.test(command)
+  return rmDestructive(command) || gitDestructive(command) || otherDestructive(command) || SQL_DESTRUCTIVE.test(command)
 }
 
 /**

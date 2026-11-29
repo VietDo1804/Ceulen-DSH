@@ -61,6 +61,8 @@ first `ux_kit` call and ended with both audits passing on six pages.
 | See what every child agent is doing without scrolling | the Team and Subagents side panels, `/dashboard` |
 | Get a second opinion on finished work | `/advisor` |
 | Stop an agent from deleting work you did not ask it to delete | `/classifier` and rule guards |
+| Keep an agent out of `.env`, your SSH keys and saved logins until you say so | the [secret-file guard](#secret-files) |
+| Take the project files back to an earlier message | [`/rewind-files`](#rewinding-files) |
 | Run many tool calls in one step and keep the noise out of the context | the `codemode` tool |
 | Read, capture and click through web pages, your own dev server included | [`web_extract`, `web_screenshot`, `web_interact`](#web-tools) |
 | Get a good-looking page or explainer from a cheap model | [`ux_kit` and `ux_audit`](#pages-and-explainers-ux_kit) |
@@ -165,7 +167,7 @@ not hot-reload.
 ```
 
 `/ceulen` shows the release line (`ceulen-dsh 0.2.17 (stable)`), the pinned
-Ceulen version, and which modules are mounted. The bundle composes 33 rows.
+Ceulen version, and which modules are mounted. The bundle composes 34 rows.
 
 ### Update
 
@@ -278,6 +280,12 @@ Eight parts of this are enforced by the harness, not left to the prompt:
   steps ask for a spot-check of the anchors the plan rests on and a follow-up
   question to the scout, not a second read of the files: the lead asks a scout
   for quoted lines with `path:line`, so its report is enough to plan from.
+- **Scope check.** The checkpoint notice compares each report's `CHANGED:`
+  list with the `Scope:` of that child's brief and names what does not fit: a
+  change outside the scope, a read-only child that wrote, a file two children
+  changed. In a git repository the lead also gets a second notice when the
+  working tree shows files changed during the wave that no report lists. A
+  scope written in words, with no path in it, is not judged.
 - **Dropped connection.** A child whose reply was cut by the provider
   connection (`WebSocket error`, `fetch failed` and the like) is not settled as
   failed: it is resumed once with its context intact, and the lead is told to
@@ -484,6 +492,8 @@ Every area below is a module. `/ceulen modules` lists them, and
 |---|---|
 | Classifier | `/classifier`: audits bash commands and can gate destructive ones against what you actually asked for; `classify` tool for typed decisions |
 | Rules | sticky rules in `.dsh/RULES.md`, a rulebook served by `rule_get`, and `when-*` guards checked before every tool call; `/rules` |
+| Secret files | a call that names `.env`, `~/.ssh`, a saved login or the DSH credential store waits until you allow that file. [Guide](#secret-files) |
+| Rewind files | `/rewind-files`: the project files as they were at an earlier message, with undo. [Guide](#rewinding-files) |
 | Ponytail | `/ponytail off\|lite\|full\|ultra`: prompt discipline against over-engineering, with review and audit skills |
 | Web guard | fetch and capture refuse non-public targets; loopback and LAN dev servers stay reachable for audits |
 
@@ -670,6 +680,18 @@ does not authorize deleting anything else. Whole-tree git discards
 (`git checkout -- .`, `git restore .`, `switch -f`) are gated like
 `reset --hard`.
 
+The gate also covers the other ways to lose work for good: `git branch -D`,
+deleting a remote branch or tag (`push --delete`, `push origin :name`,
+`--mirror`, `--prune`), `stash drop` and `stash clear`,
+`worktree remove --force`, `reflog expire`, `filter-branch`; bulk deletes that
+take their targets from another command (`find -delete`, `find -exec rm`,
+`xargs rm`); `rsync --delete`; writes to a disk device (`dd of=/dev/…`,
+`mkfs`, `shred`, `wipefs`); and container volumes (`docker volume rm`,
+`docker compose down -v`). The safe neighbours stay ungated: `branch -d`
+refuses to drop unmerged work by itself, and `stash pop` loses nothing.
+
+Enforcement is off until you turn it on with `/classifier enforce on`.
+
 Set the decision model with `/classifier model <route>[,<fallback>]`. A
 `typesafe/jev-*` route on OpenRouter is used for decisions only and needs
 `OPENROUTER_API_KEY`.
@@ -726,6 +748,49 @@ at most five times per failure streak. A completed turn resets the streak.
 recoveries the goal is blocked as `recovery-exhausted`, and `/goal resume`
 starts a fresh budget. `/ceulen module off goal-retry` restores the stock
 behaviour.
+
+A failure that a retry cannot fix stops the goal at once instead of spending
+the five recoveries: a rejected key, no credit left, an unknown model, a
+request the provider refuses, a conversation too long for the model. The goal
+is blocked as `recovery-pointless` with the provider's own words, and
+`/goal resume` continues once the cause is fixed.
+
+The same module gives every turn, goal or not, two more retryable failures:
+a response whose tool call does not parse (`MALFORMED_RESPONSE`) and a
+connection cut mid-answer (`STREAM_CLOSED`). DSH retries neither by default.
+Each is retried twice per step, after 2 and 6 seconds, at most six times per
+turn. A provider whose `retryPolicy` already names the code, or retries
+always, is left to DSH. Each retry is one more billed request.
+
+### Rewinding files
+
+DSH can rewind a conversation; the files the agent changed after that message
+stay changed. `/rewind-files` takes them back.
+
+```text
+/rewind-files            the messages of this session, newest first
+/rewind-files to 2       files as they were when message 2 was sent
+/rewind-files undo       reverse the last file rewind
+```
+
+At the start of each of your turns the module takes a snapshot of the working
+tree. It covers everything that changed, whoever wrote it: an edit tool, a
+shell command, a subagent. A restore writes changed files back and removes
+files created since. It also takes back what you edited by hand after that
+message, which is what the undo is for.
+
+The snapshots live under `$DSH_HOME/ceulen/rewind`. Your repository's index,
+stash, refs and objects are not used, so `git status` and `git stash list`
+read the same before and after a snapshot. Records older than 30 days are
+removed at startup.
+
+- It needs a git repository. Files that git ignores are neither saved nor
+  restored, so a restore never touches `.env` or a build directory.
+- The conversation is not rewound. Rewind it to the same message yourself, or
+  tell the agent the files went back.
+- A session you rewound or forked can go back through its parent's messages.
+- The command does not appear inside the TUI's own rewind pane.
+  `/ceulen module off rewind` stops the snapshots.
 
 ### Usage
 
@@ -877,7 +942,17 @@ The module registers two providers for DSH's native web tools:
   page as Markdown and, on any failure, fetches it over plain HTTP with the
   public-URL guard.
 
-They become active when the profile pins them:
+Which search runs depends on the profile:
+
+- **No search provider pinned** (the default). DSH uses DeepSeek's own search
+  when it is usable: on a DeepSeek model route the one with no per-search
+  charge, on every other route the DeepSeek Search API, which is charged per
+  search. Brave runs only when it is the one usable provider. A Brave key
+  alone does not make DSH pick Brave.
+- **Pinned to Brave.** Every search goes to Brave. If the Brave key is
+  missing, the search goes to DeepSeek's own search instead of failing. With
+  no Brave key and no DeepSeek credential, `web_search` is not offered to the
+  model at all.
 
 ```yaml
 - id: web
@@ -886,8 +961,8 @@ They become active when the profile pins them:
     fetchProvider: deepseek-fetch-fallback
 ```
 
-Without a pin, the web service uses the single usable provider and reports
-`WEB_PROVIDER_AMBIGUOUS` when there is more than one.
+`/web-status` prints which of these applies and whether the key is set. The
+fetch provider is used only when pinned.
 
 ### Pages and explainers (`ux_kit`)
 
@@ -1043,6 +1118,50 @@ Never force-push a shared branch.
 `rules.guards` sets the mode: `audit` logs matches, `enforce` denies the rules
 that chose `deny`, `off` disables the check. `/rules status` lists every guard.
 
+#### Secret files
+
+The sandbox limits where an agent writes, not what it reads. Without a guard an
+agent can open `.env` or `~/.ssh/id_ed25519`, and the contents go into the
+conversation and to the model provider.
+
+With `rules.secrets` at `ask` (the default), a call that names a credentials
+file is not run. The model is told to ask you, and the same call goes through
+once you allow that file:
+
+- you named the file in your own message ("read .env and check the port"), or
+- you picked **Allow** on a question that names it.
+
+An allowance is for that file and that session. Subagents inherit what their
+lead was allowed; a subagent's brief allows nothing, because a model wrote it.
+
+| Covered | Examples |
+|---|---|
+| environment files | `.env`, `.env.production`, `.envrc` (not `.env.example`, `.env.sample`, `.env.template`) |
+| keys | `~/.ssh` (not `*.pub`, `known_hosts`, `config`), `id_rsa`, `id_ed25519`, `~/.gnupg` |
+| saved logins | `.npmrc`, `.netrc`, `.pypirc`, `.git-credentials`, `.pgpass`, `~/.aws/credentials`, `~/.kube/config`, `~/.docker/config.json`, `~/.config/gh/hosts.yml`, gcloud credentials |
+| agent credential stores | `~/.dsh/.credentials.yaml`, `~/.claude/.credentials.json`, `~/.codex/auth.json` |
+
+The guard reads the path arguments of `read`, `grep`, `edit` and `write`, the
+files of an `apply_patch`, and the words of a `bash` command. A quoted sentence
+(a commit message, an `echo`) and the body of a heredoc are not read as paths.
+`glob` is not held: it returns names, not contents. Neither is a command that
+only asks about a file (`ls`, `test -f`, `stat`), nor the pattern of a `grep`.
+
+A search over the whole project names no credentials file and still finds
+them. So the result of `grep` and of a shell command is read as well: a line
+that comes from a credentials file you have not allowed is replaced by a note
+that says how to ask for it.
+
+Two limits. The guard is a scan of what a call says and of what a search
+returns: a path a script builds at run time, or a program that prints a file
+without naming it, is not seen. And DSH itself reads the `.env` of the
+directory it starts in and gives those variables to shell commands, leaving out
+the ones whose names look like a secret (`API_TOKEN`). A password under a plain
+name (`DATABASE_URL`) is in the shell's environment whatever this setting says.
+
+`rules.secrets` is `ask`, `audit` (log only) or `off`, in `/ceulen-config` →
+Context → Rules. `/rules` prints the current mode.
+
 Existing conventions are read too, in this order: the nearest `.dsh/RULES.md`,
 `AGENTS.md`, `.cursor/rules/*.mdc`, `.clinerules`, then
 `$DSH_HOME/ceulen/RULES.md`. The foreign files are read only at the workspace
@@ -1103,6 +1222,11 @@ Not ported from Ceulen: Pi composer shapes and entry renderers, the inbound A2A
 server and mDNS, Gemini research, image generation, ChatGPT-web chat, per-role
 subagent sandboxes and timeouts, and the worktree sandbox. Codemode has no
 `models` namespace; scripts call the `classify` tool instead.
+
+`/rewind-files` is a command of its own and not a choice in the TUI's rewind
+pane. dsh-tui 0.20.2 lets a plugin add choices there only when the plugin is
+admitted as a TUI Component (a `dsh-plugin.json` manifest and a grant for
+`session.rewind.intercept`); the bundle is not one.
 
 ## Credential safety
 

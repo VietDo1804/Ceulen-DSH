@@ -341,7 +341,7 @@ async function analyze(target) {
   // renamed or bundle-owned. A new DSH-only module belongs here too.
   const extras = new Set([
     'themes', 'skills', 'upstream', 'codemode', 'context', 'evo',
-    'agentmem', 'goal-retry', 'agentbar', 'notebooklm', 'dashboard', 'tools',
+    'agentmem', 'goal-retry', 'agentbar', 'notebooklm', 'dashboard', 'tools', 'rewind',
   ])
   // Upstream modules this bundle leaves out on purpose: they are not in
   // parity.json and must not come back as "new" on every sync.

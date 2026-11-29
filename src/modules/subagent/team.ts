@@ -6,6 +6,7 @@
  * no timers.
  */
 import { parseTodos, type TodoItem } from '../todoview/index.js'
+import { parseChanged, parseScope, type ScopeRule } from './scope.js'
 
 /** What the lead decided about one activation after its wave's checkpoint. */
 export type Decision = 'accepted' | 'corrected' | 'taken over'
@@ -72,6 +73,10 @@ export interface TeamChild {
   /** From the handoff report the child sent back. */
   status?: 'done' | 'partial' | 'blocked'
   blocker?: string
+  /** The write scope its brief named, when it names paths or says read-only. */
+  readonly scopeRule?: ScopeRule
+  /** The files its last report lists under CHANGED; undefined while no report has that line. */
+  changed?: readonly string[]
 }
 
 export interface TeamState {
@@ -103,6 +108,17 @@ export interface TeamState {
   takeovers: number
   /** Files the lead took over, as it named them. */
   readonly takenOver: string[]
+}
+
+/** One child of a settled wave, as the checkpoint notice needs it. */
+export interface CheckpointRow {
+  readonly role: string
+  readonly label: string
+  readonly state: string
+  readonly id: string
+  readonly wave: number
+  readonly scope?: ScopeRule
+  readonly changed?: readonly string[]
 }
 
 export type TeamPhase = 'plan' | 'contract' | 'dispatch' | 'review' | 'done'
@@ -203,6 +219,8 @@ export class TeamStore {
   private readonly listeners = new Set<() => void>()
   private latest: string | undefined
   private version = 0
+  /** Called when a lead's next wave opens, before its first child is listed. */
+  onWaveOpen: ((leadId: string, wave: number) => void) | undefined
 
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener)
@@ -307,6 +325,11 @@ export class TeamStore {
       state.review = 'none'
       wave = { index: state.waves.length + 1, plan: Math.max(1, state.planRound), startedAt: now, entries: [] }
       state.waves.push(wave)
+      try {
+        this.onWaveOpen?.(state.leadId, wave.index)
+      } catch {
+        // A listener's failure is not the wave's.
+      }
     }
     const entry = wave.entries.find(item => item.childId === childId)
     if (entry === undefined) wave.entries.push({ childId, kind, state: 'running', startedAt: now })
@@ -323,7 +346,8 @@ export class TeamStore {
   dispatch(leadId: string, childId: string, role: string, label: string, task: string, now: number, ended?: string): void {
     const state = this.leads.get(leadId)
     if (state === undefined) return
-    state.children.set(childId, { id: childId, role, label, brief: parseBrief(task), corrections: 0 })
+    const scopeRule = parseScope(task)
+    state.children.set(childId, { id: childId, role, label, brief: parseBrief(task), corrections: 0, ...(scopeRule === undefined ? {} : { scopeRule }) })
     this.owners.set(childId, state)
     this.enter(state, childId, 'brief', now)
     if (ended !== undefined) this.settle(childId, ended, now)
@@ -350,7 +374,7 @@ export class TeamStore {
   }
 
   /** Close the open wave once nothing in it runs; returns its roster for the notice. */
-  checkpoint(leadId: string, now: number): { role: string; label: string; state: string; id: string }[] | undefined {
+  checkpoint(leadId: string, now: number): CheckpointRow[] | undefined {
     const state = this.leads.get(leadId)
     const wave = state === undefined ? undefined : openWave(state)
     if (state === undefined || wave === undefined || wave.entries.length === 0) return undefined
@@ -361,7 +385,7 @@ export class TeamStore {
     this.emit()
     return wave.entries.map(entry => {
       const child = state.children.get(entry.childId)!
-      return { role: child.role, label: child.label, state: entry.state, id: entry.childId }
+      return { role: child.role, label: child.label, state: entry.state, id: entry.childId, wave: wave.index, ...(child.scopeRule === undefined ? {} : { scope: child.scopeRule }), ...(child.changed === undefined ? {} : { changed: child.changed }) }
     })
   }
 
@@ -435,6 +459,8 @@ export class TeamStore {
     const child = this.owners.get(childId)?.children.get(childId)
     if (child === undefined) return
     const { status, blocker } = parseReport(text)
+    const changed = parseChanged(text)
+    if (changed !== undefined) child.changed = changed
     if (status === undefined && blocker === undefined) return
     child.status = status ?? child.status
     child.blocker = blocker

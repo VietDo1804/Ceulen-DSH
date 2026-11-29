@@ -12,7 +12,9 @@ export interface WebLike {
 export interface WebSearchProviderLike {
   readonly id: string
   available(): boolean
-  search(request: { query: string; maxResults?: number }, signal?: AbortSignal): Promise<{
+  /** Whether a search for a model request on this route has a credential to send; absent means yes. */
+  ready?(llmProvider?: string): boolean | Promise<boolean>
+  search(request: { query: string; maxResults?: number; llmProvider?: string }, signal?: AbortSignal): Promise<{
     sources: Array<{ url: string; title?: string; snippet?: string; publishedAt?: string }>
     truncated: boolean
   }>
@@ -25,6 +27,11 @@ export interface WebFetchProviderLike {
 }
 
 export interface WebSearchServiceLike extends WebLike {
+  /** The service's provider registry and selection config; read defensively, they are not a documented seam. */
+  readonly searchProviders?: unknown
+  /** `searchProvider` is a live setting cell on the real service (`.get()`), a plain string in older cores. */
+  readonly config?: { searchProvider?: unknown }
+  readonly searchProviderEnv?: unknown
   registerSearchProvider?(provider: WebSearchProviderLike): () => void
   registerFetchProvider?(provider: WebFetchProviderLike): () => void
 }

@@ -58,7 +58,7 @@ export function main(runDir) {
     '--permission-mode', run.permission,
     '--approval-policy', 'never',
     '--json', '-',
-  ], { cwd: run.cwd, env: { ...process.env, CEULEN_HERDR: 'off' }, stdio: ['pipe', 'pipe', 'pipe'] })
+  ], { cwd: run.cwd, env: { ...process.env, CEULEN_HERDR: 'off', CEULEN_DELEGATED: '1' }, stdio: ['pipe', 'pipe', 'pipe'] })
 
   child.stdin.end(readFileSync(run.assignment))
   child.stderr.pipe(createWriteStream(run.stderr))

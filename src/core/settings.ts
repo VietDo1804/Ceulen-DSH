@@ -10,6 +10,9 @@ export type UxMode = (typeof UX_MODES)[number]
 /** Behaviour-scoped rule guards: off, audit (log), or enforce (deny). */
 export const RULE_GUARD_MODES = ['off', 'audit', 'enforce'] as const
 export type RuleGuardMode = (typeof RULE_GUARD_MODES)[number]
+/** Secret-file guard: off, audit (log), or ask (hold the call until the user allows the file). */
+export const SECRET_GUARD_MODES = ['off', 'audit', 'ask'] as const
+export type SecretGuardMode = (typeof SECRET_GUARD_MODES)[number]
 export const REASONING_EFFORTS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const
 export type ReasoningEffort = (typeof REASONING_EFFORTS)[number]
 
@@ -88,6 +91,8 @@ export interface CeulenSettings {
   rules: {
     /** `when-*` guards: `audit` logs matches, `enforce` denies `when-action: deny`. */
     guards: RuleGuardMode
+    /** Calls that name a credentials file: `ask` holds them until the user allows the file. */
+    secrets: SecretGuardMode
   }
   ponytail: {
     level: PonytailLevel
@@ -221,7 +226,7 @@ export function defaultSettings(): CeulenSettings {
         'list_mcp_resources', 'list_mcp_resource_templates', 'read_mcp_resource',
       ],
     },
-    rules: { guards: 'audit' },
+    rules: { guards: 'audit', secrets: 'ask' },
     ponytail: { level: 'full' },
     ux: { mode: 'off' },
     // Agent Mode is a translation role: no route loads it by default.
@@ -421,6 +426,7 @@ export function normalizeSettings(raw: unknown, env = true): CeulenSettings {
     },
     rules: {
       guards: oneOf(RULE_GUARD_MODES, rules.guards, base.rules.guards),
+      secrets: oneOf(SECRET_GUARD_MODES, rules.secrets, base.rules.secrets),
     },
     ponytail: { level: oneOf(PONYTAIL_LEVELS, ponytail.level, base.ponytail.level) },
     ux: { mode: oneOf(UX_MODES, ux.mode, base.ux.mode) },

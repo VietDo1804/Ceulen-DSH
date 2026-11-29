@@ -15,7 +15,7 @@ import { isModuleEnabled, loadSettingsSync } from '../../core/settings.js'
 import { credential } from '../../core/credentials.js'
 import { registerCommandSafe } from '../../core/tools.js'
 import { loadChatGptAuth } from '../../vendor/ceulen/web/chatgpt.js'
-import { registerBrave, registerFetchFallback, webProviders } from './providers.js'
+import { registerBrave, registerFetchFallback, searchStatus, webProviders } from './providers.js'
 import { registerWebTools } from './tools.js'
 import { closeOwnerSessions } from './browser-sessions.js'
 
@@ -44,12 +44,12 @@ export function apply(ctx: PluginContext): void {
   registerCommandSafe(ctx, {
     name: 'web-status',
     description: 'Show web backend/tool status',
-    handler() {
+    async handler() {
       const web = ctx.get('web', false) !== undefined
       const brave = credential('BRAVE_API_KEY').value === undefined ? 'unset' : 'set'
       const chatGpt = loadChatGptAuth()
       const chat = chatGpt.auth === null ? 'chatgpt not configured' : `chatgpt ready (${chatGpt.auth.plan ?? 'plan unknown'})`
-      return { kind: 'success', text: `web service: ${web ? 'mounted' : 'not mounted'}\nbrave provider: ${webProviders.brave ? 'registered' : 'not registered'} (key ${brave})\n${chat}\nextras: web_extract, web_map, web_chat` }
+      return { kind: 'success', text: `web service: ${web ? 'mounted' : 'not mounted'}\nbrave provider: ${webProviders.brave ? 'registered' : 'not registered'} (key ${brave})\n${await searchStatus(ctx)}\n${chat}\nextras: web_extract, web_map, web_chat` }
     },
   })
 }

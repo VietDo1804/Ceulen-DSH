@@ -1,4 +1,4 @@
-import { PONYTAIL_LEVELS, REASONING_EFFORTS, RULE_GUARD_MODES, UX_MODES, type CeulenSettings, type ReasoningEffort } from '../../core/settings.js'
+import { PONYTAIL_LEVELS, REASONING_EFFORTS, RULE_GUARD_MODES, SECRET_GUARD_MODES, UX_MODES, type CeulenSettings, type ReasoningEffort } from '../../core/settings.js'
 import { ROLES } from '../subagent/roles.js'
 import { info, number, option, secret, text, toggle } from './rows.js'
 import { roleSelector, routeList, routeText, splitList, splitRoute } from './helpers.js'
@@ -195,6 +195,9 @@ export function buildCoreTabs(settings: CeulenSettings, context: ConfigContext, 
             option('rules.guards', 'Guards', settings.rules.guards, RULE_GUARD_MODES, value => {
               settings.rules.guards = value as CeulenSettings['rules']['guards']
             }, { description: 'when-* rule guards: audit logs matches, enforce denies when-action: deny.' }),
+            option('rules.secrets', 'Secret files', settings.rules.secrets, SECRET_GUARD_MODES, value => {
+              settings.rules.secrets = value as CeulenSettings['rules']['secrets']
+            }, { description: 'Calls that name a credentials file (.env, ~/.ssh, saved logins): ask holds them until you allow the file, audit only logs.' }),
           ],
         },
       ],

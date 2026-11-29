@@ -8,15 +8,77 @@ import type { BraveResponse, WebSearchProviderLike, WebSearchServiceLike } from 
 /** Whether each optional provider registered; web_status reads this. */
 export const webProviders = { brave: false, fallback: false }
 
-/** The Brave Search provider: keyed from the credential store, never settings. */
-export function createBraveProvider(): WebSearchProviderLike {
+/** Model routes DeepSeek serves itself; their searches cost nothing extra on `deepseek-official`. */
+const DEEPSEEK_MODEL_ROUTES: ReadonlySet<string> = new Set(['deepseek-official', 'deepseek-account'])
+const DEEPSEEK_SEARCH_IDS = ['deepseek-official', 'deepseek-search-api'] as const
+
+/** The search providers to try when Brave has no key, best first; empty when there is none. */
+export type SearchFallback = (llmProvider?: string) => WebSearchProviderLike[]
+
+function usableProvider(web: WebSearchServiceLike | undefined, id: string): WebSearchProviderLike | undefined {
+  const registry = web?.searchProviders
+  if (!(registry instanceof Map)) return undefined
+  const provider = registry.get(id) as WebSearchProviderLike | undefined
+  try {
+    return typeof provider?.search === 'function' && provider.available() ? provider : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * DeepSeek's own search, in the order the web service picks it when no
+ * provider is pinned: Messages search on a DeepSeek model route (no per-search
+ * charge), the Search API on every other route. A profile pinned to `brave`
+ * with no Brave key would otherwise have no search at all.
+ *
+ * The registry is the service's own map, not a documented seam: when a core
+ * release hides it this returns nothing and Brave is a plain keyed provider
+ * again.
+ */
+export function deepSeekSearch(ctx: PluginContext): SearchFallback {
+  return llmProvider => {
+    const web = ctx.get('web', false) as WebSearchServiceLike | undefined
+    const first = llmProvider !== undefined && DEEPSEEK_MODEL_ROUTES.has(llmProvider) ? 'deepseek-official' : 'deepseek-search-api'
+    const order = [first, ...DEEPSEEK_SEARCH_IDS.filter(id => id !== first)]
+    return order.flatMap(id => usableProvider(web, id) ?? [])
+  }
+}
+
+/** A provider without `ready` has nothing to check; one that throws is not ready. */
+async function isReady(provider: WebSearchProviderLike, llmProvider: string | undefined): Promise<boolean> {
+  try {
+    return provider.ready === undefined ? true : await provider.ready(llmProvider)
+  } catch {
+    return false
+  }
+}
+
+/** The first fallback provider with a credential for this route. */
+async function readyFallback(fallback: SearchFallback | undefined, llmProvider: string | undefined): Promise<WebSearchProviderLike | undefined> {
+  for (const provider of fallback?.(llmProvider) ?? []) if (await isReady(provider, llmProvider)) return provider
+  return undefined
+}
+
+/**
+ * The Brave Search provider: keyed from the credential store, never settings.
+ * Without a key it hands the search to the first `fallback` provider that has
+ * a credential, and reports itself not ready when there is none, so the web
+ * service keeps `web_search` away from the model instead of letting it fail.
+ */
+export function createBraveProvider(fallback?: SearchFallback): WebSearchProviderLike {
   return {
     id: 'brave',
-    available: () => credential('BRAVE_API_KEY').value !== undefined,
+    // No route is known here; any usable DeepSeek search keeps the pin working.
+    available: () => credential('BRAVE_API_KEY').value !== undefined || (fallback?.() ?? []).length > 0,
+    ready: async llmProvider => credential('BRAVE_API_KEY').value !== undefined || await readyFallback(fallback, llmProvider) !== undefined,
     async search(request, signal) {
       const key = credential('BRAVE_API_KEY').value
-      if (key === undefined) throw new Error('BRAVE_API_KEY is not configured (env or the DSH credential store)')
-      if (signal?.aborted === true) throw signal.reason ?? new Error('Brave search aborted')
+      if (key === undefined) {
+        const other = await readyFallback(fallback, request.llmProvider)
+        if (other !== undefined) return await other.search(request, signal)
+        throw new Error('BRAVE_API_KEY is not configured (env or the DSH credential store), and DeepSeek\'s own search has no credential for this route')
+      }
       const count = Math.min(20, Math.max(1, request.maxResults ?? 8))
       const url = new URL('https://api.search.brave.com/res/v1/web/search')
       url.searchParams.set('q', request.query)
@@ -50,7 +112,7 @@ export function registerBrave(ctx: PluginContext): void {
       logLine('web', 'web service is not mounted; Brave search provider was not registered')
       return
     }
-    ctx.effect(() => web.registerSearchProvider!(createBraveProvider()), 'ceulen brave search provider')
+    ctx.effect(() => web.registerSearchProvider!(createBraveProvider(deepSeekSearch(ctx))), 'ceulen brave search provider')
     webProviders.brave = true
     logLine('web', 'brave search provider registered')
   } catch (error) {
@@ -73,3 +135,30 @@ export function registerFetchFallback(ctx: PluginContext): void {
   }
 }
 
+/** The search provider the profile pins, read the way the web service reads it. */
+function pinnedSearchProvider(web: WebSearchServiceLike | undefined): string | undefined {
+  const text = (value: unknown): string | undefined => (typeof value === 'string' && value.length > 0 ? value : undefined)
+  try {
+    const cell = web?.config?.searchProvider as { get?: () => unknown } | string | undefined
+    const value = typeof cell === 'object' && cell !== null && typeof cell.get === 'function' ? cell.get() : cell
+    return text(value) ?? text(web?.searchProviderEnv)
+  } catch {
+    return undefined
+  }
+}
+
+/** One line on what `web_search` will use, for web_status and /web-status. */
+export async function searchStatus(ctx: PluginContext): Promise<string> {
+  const web = ctx.get('web', false) as WebSearchServiceLike | undefined
+  const configured = pinnedSearchProvider(web)
+  const keyed = credential('BRAVE_API_KEY').value !== undefined
+  const pin = configured === undefined ? 'no provider pinned' : `pinned to ${configured}`
+  if (configured === 'brave') {
+    if (keyed) return `search: ${pin}, Brave key set`
+    return await readyFallback(deepSeekSearch(ctx), undefined) !== undefined
+      ? `search: ${pin}, no Brave key: searches go to DeepSeek's own search`
+      : `search: ${pin}, no Brave key and no DeepSeek search with a credential: web_search is not offered. Add a key, or remove the pin.`
+  }
+  if (configured !== undefined) return `search: ${pin}`
+  return `search: ${pin}: DeepSeek's own search runs when it is usable${keyed ? ' (the Brave key is unused; pin web.searchProvider=brave to search with Brave)' : ''}, otherwise the one usable provider`
+}
