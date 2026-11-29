@@ -343,7 +343,10 @@ async function analyze(target) {
     'themes', 'skills', 'upstream', 'codemode', 'context', 'evo',
     'agentmem', 'goal-retry', 'agentbar', 'notebooklm', 'dashboard', 'tools',
   ])
-  const newModules = upstream.modules.filter(name => !classified.has(name))
+  // Upstream modules this bundle leaves out on purpose: they are not in
+  // parity.json and must not come back as "new" on every sync.
+  const leftOut = new Set(['router'])
+  const newModules = upstream.modules.filter(name => !classified.has(name) && !leftOut.has(name))
   const removedModules = parity.modules
     .map(module => module.name)
     .filter(name => !extras.has(name) && !upstream.modules.includes(name) && upstream.modules.length > 0)

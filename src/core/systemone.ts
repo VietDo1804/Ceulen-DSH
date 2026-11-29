@@ -9,7 +9,7 @@
  * `typesafe/jev-router` is excluded: it is a chat router that dispatches to
  * other models, not a decision model.
  *
- * The wire shape follows upstream ceulen's router/lib/systemone.ts.
+ * The wire shape follows upstream Ceulen's System One client.
  */
 import { credential } from './credentials.js'
 import type { LlmRoute } from './llm.js'

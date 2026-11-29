@@ -17,14 +17,6 @@
       "rowId": "ceulen-agentmem"
     },
     {
-      "name": "router",
-      "category": "Providers",
-      "status": "native",
-      "dsh": "an OpenAI-compatible route is declared under llm-pi-ai in the profile; the bundle adds nothing to it",
-      "phase": 3,
-      "notes": "The bundle row (/router-status, /router-model and a generic router adapter in /usage) was removed after 0.2.16: it only printed a recipe for DSH's own provider config. /provider-compat and the compat lines of /ceulen doctor (the DeepSeek recipe pins supportsToolChoice=false, requiresReasoningContentForToolCalls and requiresAssistantContentForToolCalls) are registered by the status row."
-    },
-    {
       "name": "zai",
       "category": "Providers",
       "status": "config",
