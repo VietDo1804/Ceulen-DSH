@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import type { AgentLike, CommandResult, PluginContext } from '../../core/types.js'
 import { loadSettingsSync, redactSettings, setModuleEnabled } from '../../core/settings.js'
 import { doctorLine as herdrDoctorLine } from '../../core/herdr.js'
-import { loadParity, formatParity, summary, isImplemented } from '../../core/parity.js'
+import { loadParity, formatParity, summary, isImplemented, mountedSplit } from '../../core/parity.js'
 import {
   bundleStatusLine,
   checkBundleUpdate,
@@ -75,15 +75,16 @@ async function statusText(): Promise<string> {
   const upstream = await currentUpstreamState()
   const bundle = await currentBundleUpdate()
   const counts = summary(parity)
-  const mounted = parity.modules.filter(isImplemented).map(module => module.name)
+  const { on, off } = mountedSplit(parity, settings.disabled)
   const natives = parity.modules.filter(module => module.status === 'native' || module.status === 'na').map(module => module.name)
   const planned = parity.modules.filter(module => !isImplemented(module) && module.status !== 'native' && module.status !== 'na')
   return [
     `${bundleLabel()} · upstream ${upstream.pinned}`,
     `upstream check · ${formatUpstream(upstream)}`,
     `bundle npm · ${formatBundleUpdate(bundle)}`,
-    `modules ${counts.implemented}/${counts.total} mounted · ${settings.disabled.length} disabled`,
-    `mounted: ${mounted.length > 0 ? mounted.join(', ') : '(none yet)'}`,
+    `modules ${on.length}/${counts.total} mounted · ${off.length} disabled`,
+    `mounted: ${on.length > 0 ? on.join(', ') : '(none)'}`,
+    ...(off.length > 0 ? [`disabled: ${off.join(', ')}`] : []),
     `native DSH: ${natives.join(', ')}`,
     `planned: ${planned.map(module => `${module.name}@P${module.phase}`).join(', ')}`,
     '',
@@ -299,7 +300,7 @@ async function doctorText(ctx: PluginContext, agent?: AgentLike): Promise<string
     `node ${process.version} · dsh home ${displayPath(dshHome())} · profile ${process.env.DSH_PROFILE ?? 'unknown'}`,
     `settings ${existsSync(settingsPath()) ? 'present' : 'defaults'} (${displayPath(settingsPath())})`,
     `upstream cache ${cache === undefined ? 'missing' : `checked ${formatAge(cache.checkedAt)}`}`,
-    `parity ${parity.modules.length} modules · ${summary(parity).implemented} mounted`,
+    `parity ${parity.modules.length} modules · ${summary(parity).implemented} in the bundle · ${mountedSplit(parity, settings.disabled).on.length} mounted`,
     `services: ${services.map(([name, present]) => `${name}=${present ? 'yes' : 'no'}`).join(' ')}`,
     `env: ${env.join(' ')}`,
     `binaries: git=${bins[0]} gh=${bins[1]} sg=${bins[2]} tar=${bins[3]}`,

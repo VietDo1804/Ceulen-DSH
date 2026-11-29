@@ -48,6 +48,22 @@ export function isImplemented(module: ParityModule): boolean {
   return module.rowId !== undefined
 }
 
+/**
+ * The bundle's own modules by what the settings do to them: `on` runs,
+ * `off` is in the `disabled` list. A name in `disabled` that is not one of
+ * the bundle's modules is in neither.
+ */
+export function mountedSplit(doc: ParityDoc, disabled: readonly string[]): { on: string[]; off: string[] } {
+  const on: string[] = []
+  const off: string[] = []
+  for (const module of doc.modules) {
+    if (!isImplemented(module)) continue
+    if (disabled.includes(module.name)) off.push(module.name)
+    else on.push(module.name)
+  }
+  return { on, off }
+}
+
 export function summary(doc: ParityDoc): { total: number; implemented: number; ported: number; native: number; other: number } {
   let implemented = 0
   let ported = 0
