@@ -1,3 +1,5 @@
+import type { CodemodeImage } from './images.js'
+
 /** Lossless JSON is the only value shape the PTC bridge transports. */
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json }
 
@@ -30,6 +32,8 @@ export interface NestedToolResult {
   isError: boolean
   value?: Json
   error?: { message?: string }
+  /** Final content after post-execute hooks; the only source forwarded images are read from. */
+  content?: readonly unknown[]
 }
 
 /**
@@ -62,6 +66,8 @@ export interface CodemodeValue {
   ok: boolean
   seconds: number
   calls: CodemodeCall[]
+  /** Stored image references forwarded from nested read_image calls. */
+  images?: CodemodeImage[]
 }
 
 export interface ToolSchemaLike {

@@ -56,8 +56,14 @@ when available.
 - Prefer a local HTTP server over `file://` when fonts, modules or fetches
   need an origin; file-origin CORS failures are not necessarily app bugs.
 - Use `reducedMotion: true` to freeze entrance animations for static review.
-- Images do not pass through `codemode` return values. Call capture tools
+- Screenshots do not pass through `codemode` return values. Call the capture tool
   directly to inspect the image; use `read_image` when a PNG path is returned.
+  Inside codemode, a nested `read_image` does forward its stored picture (bounded
+  by the deployment image limits), so `web_image` then `read_image` works there.
+- Image inspection requires a route whose model accepts image input. On a
+  text-only route `read_image` fails closed (`IMAGE_UNSUPPORTED_MODEL`) rather
+  than returning a picture; generating an image does not make the model able to
+  see it.
 
 ## Interact: one call = one browser lifecycle
 

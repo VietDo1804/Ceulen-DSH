@@ -1,5 +1,6 @@
 import { errorMessage } from '../../core/tools.js'
 import type { ToolRunContext } from '../../core/types.js'
+import type { ImageSink } from './images.js'
 import { applyOutputBudget } from './script.js'
 import { SELF_NAMES, type BindingFunction, type CodemodeCall, type PtcRunResult, type RegistryLike } from './types.js'
 
@@ -69,6 +70,7 @@ export function toolBindings(
   calls: CodemodeCall[],
   usage: { rawChars: number } = { rawChars: 0 },
   coldNames: readonly string[] = [],
+  images?: ImageSink,
 ): Record<string, BindingFunction> {
   const functions: Record<string, BindingFunction> = Object.create(null) as Record<string, BindingFunction>
   let sequence = 0
@@ -76,9 +78,10 @@ export function toolBindings(
     functions[label] = async args => {
       const startedAt = Date.now()
       const detail = argSummary(args)
+      const order = ++sequence
       try {
         const batch = await registry.execute({
-          calls: [{ id: `${exec.callId ?? 'codemode'}:codemode:${++sequence}`, name: target, arguments: JSON.stringify(wrap(args) ?? {}) }],
+          calls: [{ id: `${exec.callId ?? 'codemode'}:codemode:${order}`, name: target, arguments: JSON.stringify(wrap(args) ?? {}) }],
           ...(exec.agent === undefined ? {} : { agent: exec.agent }),
           ...(exec.signal === undefined ? {} : { signal: exec.signal }),
           ...(exec.toolSet === undefined ? {} : { toolSet: exec.toolSet }),
@@ -86,6 +89,9 @@ export function toolBindings(
         const settled = batch?.results?.[0]?.result
         if (settled === undefined) throw new Error(`${label} settled without a result`)
         if (settled.isError) throw new Error(settled.error?.message ?? `${label} failed`)
+        // Only the caller-chosen read_image forwards its picture: a capture the
+        // script took for another reason must not ride every later step.
+        if (target === 'read_image') images?.add(order, settled.content)
         calls.push({ name: label, detail, status: 'ok', ms: Date.now() - startedAt })
         usage.rawChars += JSON.stringify(settled.value ?? null)?.length ?? 0
         return settled.value ?? null

@@ -645,6 +645,25 @@ return results.map(result => result.status === 'fulfilled' ? result.value : Stri
   changes the deadline (default 120 s, max 600 s) and the output budget.
 - `state.store({ key, value })` and `state.load({ key })` keep small JSON
   values in memory for the life of the session.
+- A successful `read_image` inside the program forwards the picture itself: its
+  stored image rides the codemode result, bounded by the deployment's image
+  count and byte limits, and survives a later script error. So `web_image` a
+  file, then `read_image` the chosen path, in one script:
+
+```js
+const made = await tools.web_image({ prompt: 'a red fox in the snow', n: 1 });
+const file = made.split('\n').filter(line => line.startsWith('file: ')).map(line => line.slice(6))[0];
+return await tools.read_image({ file_path: file });
+```
+
+  Other capture tools (`web_screenshot`, `web_interact`, `ux_audit`) still return
+  no image through codemode; call those directly.
+- This needs a route whose model accepts image input. `read_image` fails closed
+  with `IMAGE_UNSUPPORTED_MODEL` when the resolved provider/model does not
+  declare the `image` modality, so on a text-only route the same script returns
+  an error instead of a picture. Check the active model's input modalities
+  before relying on it; generating an image does not make a text-only model able
+  to see it.
 
 It is on by default. Turn it off in `/ceulen-config` → Tools → Codemode and
 restart DSH. Scripts run in a Node subprocess with the same trust as bash; it

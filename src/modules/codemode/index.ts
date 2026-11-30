@@ -15,7 +15,7 @@
  * receipt/card text). This file is the registration and the execute pipeline.
  */
 
-import type { AgentLike, PluginContext, ToolRunContext } from '../../core/types.js'
+import type { AgentLike, ContentBlock, PluginContext, ToolRunContext } from '../../core/types.js'
 import { isModuleEnabled, loadSettingsSync } from '../../core/settings.js'
 import { ceulenTool, coldToolEntries, errorMessage, nativeToolEntries, objectSchema, sessionSandboxPolicy, text } from '../../core/tools.js'
 import { logLine } from '../../core/log.js'
@@ -23,6 +23,7 @@ import { addRouteVariant } from '../../core/variants.js'
 import { randomUUID } from 'node:crypto'
 import { commitState, exitBindings, forgetState, stateBindings } from './bindings.js'
 import { createChainState, hintText, noteToolCall, type ChainState } from './chain-hint.js'
+import { createImageSink, type ImageLimitsLike } from './images.js'
 import { clipOneLine, formatCalls, renderResult, scriptTail, STATUS_LINE, stripModelNotes, toolBindings } from './render.js'
 import { DEFAULT_OUTPUT_BUDGET, EXIT_SENTINEL, parseOptionsLine, scriptErrorHint, suggestBinding, trimScriptError, wrapCompletion } from './script.js'
 import type {
@@ -44,7 +45,7 @@ const TUNED_DESCRIPTION = [
   '',
   'Result shapes: `bash` → `{ exitCode, stdout: { text, truncated }, stderr: { text, truncated } }`, so the output is `r.stdout.text`, never `r.stdout`; a non-zero exit does not reject, check `exitCode`. `read` → `{ path, lines: [{ number, text }], totalLines }`. `web_search({ queries: [\'…\'] })` (an array, not `query`) → `{ content?, sources: [{ url, title?, snippet?, publishedAt?, summary? }], truncated }`; `content` is the provider\'s answer text when it gives one, and there is no `answer` field. An MCP tool (`mcp__<server>__<tool>`) → `{ content: [{ type: \'text\', text }], structuredContent? }` with no top-level data fields: use `structuredContent` when present, else `JSON.parse(r.content[0].text)` when that text is JSON.',
   '',
-  'Images do not pass through this return value: a capture tool (`web_screenshot`, `web_interact`, `ux_audit`, `read_image`) called inside the program returns no image to you. Call those tools directly when you need to see the result.',
+  'A successful `read_image` inside the program forwards the picture itself: its stored image rides this result within the deployment image count/byte limits, so generate with `web_image` and then `read_image` the file you chose in the same script. The calling route must accept image input; on a text-only route `read_image` fails closed instead of returning a picture. Other capture tools (`web_screenshot`, `web_interact`, `ux_audit`) still return no image to you; call those directly when you need to see the result.',
   '',
   '`await state.store({ key, value })` / `await state.load({ key })` keep small JSON values across codemode calls in this live session, lost on restart, so put anything you must keep in a file (≤256k chars per value, ≤1M total); both are async, and writes persist only when the script succeeds. The first line may be `// @options: {"timeout_ms": 60000, "max_output_chars": 4000}` (deadline up to 600s; default 120s).',
   '',
@@ -63,7 +64,7 @@ const DESCRIPTION = [
   '',
   'Result shapes: `bash` → `{ exitCode, stdout: { text, truncated }, stderr: { text, truncated } }`, so the output is `r.stdout.text`, never `r.stdout`; a non-zero exit does not reject, check `exitCode`. `read` → `{ path, lines: [{ number, text }], totalLines }`. `web_search({ queries: [\'…\'] })` (an array, not `query`) → `{ content?, sources: [{ url, title?, snippet?, publishedAt?, summary? }], truncated }`; `content` is the provider\'s answer text when it gives one, and there is no `answer` field.',
   '',
-  'Images do not pass through this return value: a capture tool (`web_screenshot`, `web_interact`, `ux_audit`, `read_image`) called inside the program returns no image to you. Call those tools directly when you need to see the result.',
+  'A successful `read_image` inside the program forwards the picture itself: its stored image rides this result within the deployment image count/byte limits, so generate with `web_image` and then `read_image` the file you chose in the same script. The calling route must accept image input; on a text-only route `read_image` fails closed instead of returning a picture. Other capture tools (`web_screenshot`, `web_interact`, `ux_audit`) still return no image to you; call those directly when you need to see the result.',
   '',
   '`await state.store({ key, value })` / `await state.load({ key })` keep small JSON values across codemode calls in this live session, lost on restart, so put anything you must keep in a file (≤256k chars per value, ≤1M total); both are async, and writes persist only when the script succeeds. The first line may be `// @options: {"timeout_ms": 60000, "max_output_chars": 4000}` (deadline up to 600s; default 120s).',
   '',
@@ -96,6 +97,18 @@ const OUTPUT_SCHEMA = {
         required: ['name', 'detail', 'status', 'ms'],
       },
     },
+    images: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          type: { type: 'string', enum: ['image'] },
+          attachment: { type: 'object', additionalProperties: true },
+        },
+        required: ['type', 'attachment'],
+      },
+    },
   },
   required: ['text', 'ok', 'seconds', 'calls'],
 }
@@ -116,7 +129,11 @@ function codemodeTool(ctx: PluginContext, tuned = false) {
       code: { type: 'string', description: 'The JavaScript program: the body of an async function.' },
     }, ['code']),
     outputSchema: OUTPUT_SCHEMA,
-    render: (_args, value) => text((value as CodemodeValue).text),
+    render: (_args, value): readonly ContentBlock[] => {
+      const output = value as CodemodeValue
+      const images: ContentBlock[] = (output.images ?? []).map(image => ({ type: 'image', attachment: image.attachment }))
+      return [...text(output.text), ...images]
+    },
     presentationMeta: (_args, value) => {
       const output = value as CodemodeValue
       return { calls: output.calls, ok: output.ok }
@@ -158,7 +175,10 @@ function codemodeTool(ctx: PluginContext, tuned = false) {
         card: 'generic',
         title: '',
         category: 'exec',
-        content: [{ type: 'text', text: parts.filter(part => part.length > 0).join('\n\n') }],
+        content: [
+          { type: 'text', text: parts.filter(part => part.length > 0).join('\n\n') },
+          ...result.content.filter(block => block.type === 'image'),
+        ],
       }
     },
     concurrencySafe: false,
@@ -185,7 +205,8 @@ function codemodeTool(ctx: PluginContext, tuned = false) {
       const calls: CodemodeCall[] = []
       const session = exec.agent?.session
       const usage = { rawChars: 0 }
-      const functions = toolBindings(registry, exec, calls, usage, [...coldToolEntries(), ...nativeToolEntries()].map(entry => entry.name))
+      const images = createImageSink()
+      const functions = toolBindings(registry, exec, calls, usage, [...coldToolEntries(), ...nativeToolEntries()].map(entry => entry.name), images)
       const pending = new Map<string, Json>()
       let spec: unknown
       try {
@@ -207,6 +228,9 @@ function codemodeTool(ctx: PluginContext, tuned = false) {
 
       const startedAt = Date.now()
       const result = await runtime.run(spec)
+      // The script settled: a nested call that finishes after this point cannot
+      // belong to the result the model is about to see.
+      images.close()
       const seconds = (Date.now() - startedAt) / 1000
       // Pi's exit(): a sentinel unwind is a successful end, not a failure.
       if (result.error !== undefined && result.error.kind === 'exception'
@@ -236,11 +260,13 @@ function codemodeTool(ctx: PluginContext, tuned = false) {
       if (result.error === undefined && pending.size > 0) commitState(session, pending)
       const label = code.split('\n').map(line => line.trim()).find(line => line.length > 0) ?? 'script'
       logLine('codemode', `${clipOneLine(label, 100)} -> ${result.error === undefined ? 'ok' : result.error.kind}`)
+      const emitted = images.finalize(serviceOf<{ imageLimits?: ImageLimitsLike }>(ctx, 'attachments')?.imageLimits)
       const value: CodemodeValue = {
-        text: renderResult(result, seconds, options.maxOutputChars ?? DEFAULT_OUTPUT_BUDGET, calls, usage.rawChars),
+        text: [renderResult(result, seconds, options.maxOutputChars ?? DEFAULT_OUTPUT_BUDGET, calls, usage.rawChars), ...emitted.notes].join('\n'),
         ok: result.error === undefined,
         seconds,
         calls: calls.map(call => ({ ...call })),
+        ...(emitted.images.length === 0 ? {} : { images: emitted.images }),
       }
       return value
     },
