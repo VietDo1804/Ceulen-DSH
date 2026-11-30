@@ -1,2 +1,0 @@
-release=canary
-status=verified
