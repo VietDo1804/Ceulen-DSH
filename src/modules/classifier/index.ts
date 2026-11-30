@@ -110,6 +110,10 @@ function gitDestructive(command: string): boolean {
   return false
 }
 
+/** What may stand between the start of a simple command and its program. */
+const COMMAND_LEAD = String.raw`(?:(?:sudo|doas|nohup|nice|time|exec|command|env|then|do|else|eval|(?:ba|z|da|k)?sh)\s+|-\S+\s+|\w+=\S*\s+)*`
+const DISK_WIPE = new RegExp(String.raw`(?:^|[;|&(\n])\s*${COMMAND_LEAD}(?:\S*\/)?(?:shred|wipefs|blkdiscard|mkfs(?:\.[a-z0-9]+)?)(?=\s|$)`)
+
 /**
  * Deletion and overwrite outside `rm -rf` and git: bulk deletes that take
  * their targets from another command, sync modes that delete, raw device
@@ -120,8 +124,11 @@ function otherDestructive(command: string): boolean {
   // Each test stays inside one simple command (`[^;|&\n]*`).
   if (/\bfind\b[^;|&\n]*\s-(?:delete|exec(?:dir)?\s+(?:\S*\/)?rm)(?=\s|$)/.test(text)) return true
   if (/\b(?:xargs|parallel)\b[^;|&\n]*\s(?:\S*\/)?(?:rm|shred|unlink)(?=\s|$)/.test(text)) return true
-  if (/\brsync\b[^;|&\n]*\s--(?:delete(?:-[a-z-]+)?|remove-source-files)(?=\s|$)/.test(text)) return true
-  if (/(?:^|[\s;|&(])(?:\S*\/)?(?:shred|wipefs|blkdiscard|mkfs(?:\.[a-z0-9]+)?)(?=\s|$)/.test(text)) return true
+  // `--del` is rsync's own short spelling of `--delete-during`.
+  if (/\brsync\b[^;|&\n]*\s--(?:del|delete(?:-[a-z-]+)?|remove-source-files)(?=\s|$)/.test(text)) return true
+  // Only where a program name can stand: `grep -rn shred docs` and a commit
+  // message that says mkfs wipe nothing.
+  if (DISK_WIPE.test(text)) return true
   if (/\bdd\b[^;|&\n]*\sof=\/dev\/(?!null\b|zero\b|stdout\b|stderr\b|fd\/)/.test(text)) return true
   if (/>\s*\/dev\/(?:sd|hd|vd|xvd|nvme|mmcblk|disk|rdisk|dm-|loop)/.test(text)) return true
   for (const match of text.matchAll(/\bdocker\b([^;|&\n]*)/gu)) {

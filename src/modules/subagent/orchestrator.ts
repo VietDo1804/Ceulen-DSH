@@ -38,7 +38,7 @@
 import { AsyncResource } from 'node:async_hooks'
 import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
-import { rm } from 'node:fs/promises'
+import { readdir, rm, stat } from 'node:fs/promises'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import type { AgentLike, PluginContext } from '../../core/types.js'
 import { cwdOf, errorMessage, registerCommandSafe, registerPromptSection } from '../../core/tools.js'
@@ -325,6 +325,9 @@ function toolInput(raw: unknown): Record<string, unknown> | undefined {
   }
 }
 
+/** A wave-snapshot store older than this is left over from a process that is gone. */
+const STALE_SNAPSHOT_MS = 24 * 60 * 60 * 1_000
+
 export function installOrchestrator(ctx: PluginContext, options: OrchestratorOptions = {}): Orchestration {
   // Keyed by lead session id; `agent/disposed`, `off` and plugin disposal clear it.
   const leads = new Map<string, Lead>()
@@ -337,6 +340,7 @@ export function installOrchestrator(ctx: PluginContext, options: OrchestratorOpt
     const pending = (async () => {
       const repo = await openSnapshotRepo(cwd, snapshotState(id))
       const tree = repo === undefined ? undefined : await snapshotTree(repo)
+      if (repo !== undefined && tree === undefined) logLine('subagent', `no working-tree snapshot for wave ${wave}: ${repo.problem ?? 'git did not finish'}`)
       const held = waveTrees.get(id)
       if (repo !== undefined && held !== undefined && held.wave === wave) held.root = repo.root
       return repo === undefined || tree === undefined ? undefined : { repo, tree }
@@ -347,6 +351,16 @@ export function installOrchestrator(ctx: PluginContext, options: OrchestratorOpt
     team.onWaveOpen = undefined
     waveTrees.clear()
   }, 'ceulen orchestrator wave snapshots')
+  // A lead that ended with its process leaves its snapshot store behind. A
+  // store nothing wrote to for a day belongs to no running wave.
+  void (async () => {
+    const home = join(ceulenHome(), 'team-snapshots')
+    for (const dir of await readdir(home).catch(() => [] as string[])) {
+      const path = join(home, dir)
+      const age = Date.now() - ((await stat(path).catch(() => undefined))?.mtimeMs ?? Date.now())
+      if (age > STALE_SNAPSHOT_MS) await rm(path, { recursive: true, force: true }).catch(() => undefined)
+    }
+  })()
   const treeCheck = async (id: string, started: { pending: Promise<{ repo: SnapshotRepo; tree: string } | undefined> }, wave: readonly CheckpointRow[], cwd: string | undefined): Promise<void> => {
     try {
       const start = await started.pending

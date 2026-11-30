@@ -20,7 +20,9 @@
  * result instead (`redactSearchResult`).
  *
  * Limit: this is a lexical scan. A path built at run time, or a program that
- * prints a file without saying which, still reads a secret unseen.
+ * prints a file without saying which, still reads a secret unseen. The shell
+ * reading follows quotes, `$(…)`, backticks and redirects, and knows the
+ * common names a glob can expand to; it does not expand variables or braces.
  */
 import { asRecord } from '../../core/tools.js'
 
@@ -50,6 +52,35 @@ const PRIVATE_KEY = /^id_(?:rsa|dsa|ecdsa|ed25519)(?:[_-][\w-]+)?$/
 const SSH_PUBLIC = /^(?:known_hosts(?:\.old)?|config|authorized_keys)$|\.pub$/
 const GCLOUD_SECRET = /^(?:credentials\.db|access_tokens\.db|application_default_credentials\.json)$/
 
+/** Names a glob is tried on: a pattern that can expand to one of them names a secret. */
+const GLOB_TARGETS = ['.env', '.env.local', '.env.production', '.envrc', '.npmrc', '.netrc', '.pypirc', '.git-credentials', '.pgpass', '.credentials.yaml', '.credentials.yml', '.credentials.json', 'id_rsa', 'id_ed25519', 'id_ecdsa', 'id_dsa'] as const
+
+/** The credentials file name a shell glob can expand to (`.env*`, `.e??`, `id_r*`). */
+function globTarget(base: string): string | undefined {
+  if (!/[*?[]/.test(base)) return undefined
+  const literal = /^[^*?[]*/.exec(base)?.[0] ?? ''
+  // A glob reaches a dotfile only when it starts with the dot, and a pattern as open as `*` or `i*` names nothing.
+  if (literal.length < 2 && !base.startsWith('.')) return undefined
+  let source = ''
+  for (let index = 0; index < base.length; index++) {
+    const char = base[index]!
+    const close = char === '[' ? base.indexOf(']', index + 2) : -1
+    if (char === '*') source += '.*'
+    else if (char === '?') source += '.'
+    else if (close !== -1) {
+      const body = base.slice(index + 1, close)
+      source += `[${body.startsWith('!') ? `^${body.slice(1)}` : body}]`
+      index = close
+    } else source += char.replace(/[.+^${}()|[\]\\]/g, '\\$&')
+  }
+  try {
+    const pattern = new RegExp(`^${source}$`)
+    return GLOB_TARGETS.find(name => pattern.test(name))
+  } catch {
+    return undefined
+  }
+}
+
 /** The credentials file a path names, if any. */
 export function secretOf(raw: string): SecretHit | undefined {
   const path = raw.trim().replace(/^file:\/\//, '').replace(/[,;:)\]]+$/, '')
@@ -64,10 +95,14 @@ export function secretOf(raw: string): SecretHit | undefined {
     return index === -1 ? undefined : segments.slice(index + 1)
   }
 
-  if (/^\.env(?:\..+)?$/.test(base) && !ENV_PLACEHOLDER.test(base)) return hit(base, 'environment file')
+  // A glob is judged by what it can expand to, further down: `.env.ex*` reaches only the placeholder.
+  if (/^\.env(?:\..+)?$/.test(base) && !/[*?[]/.test(base) && !ENV_PLACEHOLDER.test(base)) return hit(base, 'environment file')
   const named = NAMED_FILES.get(base)
   if (named !== undefined) return hit(base, named)
   if (PRIVATE_KEY.test(base)) return hit(base, 'private key')
+  const expands = globTarget(base)
+  const expanded = expands === undefined ? undefined : secretOf(expands)
+  if (expanded !== undefined) return hit(expanded.needle, expanded.label)
 
   const ssh = after('.ssh')
   if (ssh !== undefined && !(ssh.length === 1 && SSH_PUBLIC.test(ssh[0]!))) return hit('.ssh', 'SSH keys')
@@ -100,12 +135,48 @@ const COMMAND_PREFIX: ReadonlySet<string> = new Set(['sudo', 'doas', 'env', 'com
 const METADATA_ONLY: ReadonlySet<string> = new Set(['ls', 'll', 'test', '[', '[[', 'stat', 'file', 'du', 'wc', 'realpath', 'readlink', 'basename', 'dirname', 'touch', 'mkdir', 'chmod', 'chown', 'which', 'type', 'cd', 'pushd', 'echo', 'printf'])
 /** Programs whose first argument is a pattern to look for, not a file. */
 const PATTERN_FIRST: ReadonlySet<string> = new Set(['grep', 'egrep', 'fgrep', 'rg', 'ag', 'ack'])
+/** Programs whose arguments are files, so a quoted argument with a space in it is a path, not a sentence. */
+const FILE_READERS: ReadonlySet<string> = new Set(['cat', 'head', 'tail', 'less', 'more', 'bat', 'nl', 'tac', 'source', '.', 'cp', 'mv', 'scp', 'base64', 'xxd', 'od', 'strings', 'sort', 'cut', 'tee', 'diff', 'cmp', 'open', 'vim', 'vi', 'nano', 'code'])
+/** How a quoted word with a space in it starts when it is a path. */
+const PATH_START = /^(?:~|\.{0,2}\/|\$[A-Za-z_{])/
+
+/** The commands a shell runs inside a word: the bodies of `$(…)` and of backticks. */
+function substitutions(word: string): string[] {
+  const found: string[] = []
+  for (let index = 0; index < word.length; index++) {
+    if (word[index] === '`') {
+      const close = word.indexOf('`', index + 1)
+      const end = close === -1 ? word.length : close
+      found.push(word.slice(index + 1, end))
+      index = end
+    } else if (word[index] === '$' && word[index + 1] === '(') {
+      let depth = 1
+      let end = index + 2
+      for (; end < word.length; end++) {
+        if (word[end] === '(') depth++
+        else if (word[end] === ')' && --depth === 0) break
+      }
+      found.push(word.slice(index + 2, end))
+      index = end
+    }
+  }
+  return found
+}
+
+interface CommandState {
+  /** The program of the simple command being read; undefined before its first word. */
+  program: string | undefined
+  patternTaken: boolean
+  patternNext: boolean
+  shell: boolean
+}
 
 /**
- * The words of a shell command that name a file it reads. Left out: a quoted
- * string with spaces (a commit message), unless it is the script of a nested
- * `sh -c`; the arguments of a program that only reports on a file (`ls`,
- * `test -f`, `stat`); and the pattern of a grep.
+ * The words of a shell command that name a file it reads or writes. Left out:
+ * a quoted sentence (a commit message); the arguments of a program that only
+ * reports on a file (`ls`, `test -f`, `stat`); and the pattern of a grep.
+ * Kept whatever the program: the target of a redirect, and the files named
+ * by a command inside `$(…)`, backticks or the script of a nested `sh -c`.
  */
 export function shellWords(command: string, depth = 0): string[] {
   const text = withoutHeredocs(command)
@@ -113,34 +184,56 @@ export function shellWords(command: string, depth = 0): string[] {
   let word = ''
   let quoted = false
   let prose = false
+  /** The word has a double-quoted part: the shell still runs what it substitutes. */
+  let substituted = false
   let previous = ''
-  let shell = false
-  /** The program of the simple command being read; undefined before its first word. */
-  let program: string | undefined
-  let patternTaken = false
-  let patternNext = false
+  /** The next word is what a `<` or `>` reads or writes. */
+  let redirect = false
+  /** The next word follows `>&`: a descriptor number, or a file. */
+  let descriptor = false
+  let state: CommandState = { program: undefined, patternTaken: false, patternNext: false, shell: false }
+  /** The commands a `(` or a backtick interrupted, to go back to at its close. */
+  const outer: CommandState[] = []
+  let ticked = false
   const endCommand = (): void => {
-    program = undefined
-    patternTaken = false
-    patternNext = false
-    shell = false
+    state = { program: undefined, patternTaken: false, patternNext: false, shell: false }
+    redirect = false
+    descriptor = false
   }
   const flush = (): void => {
     if (word.length === 0 && !quoted) return
     const current = word
+    const wasQuoted = quoted
     const wasProse = prose
+    const wasSubstituted = substituted
+    const target = redirect || descriptor
+    const number = descriptor && /^\d*-?$/.test(current)
     word = ''
     quoted = false
     prose = false
+    substituted = false
+    redirect = false
+    descriptor = false
+    if (wasSubstituted && depth < 3) for (const inner of substitutions(current)) words.push(...shellWords(inner, depth + 1))
+    if (target) {
+      // What a redirect reads or overwrites is a file, whatever the program is.
+      if (!number) words.push(current)
+      return
+    }
+    const { program } = state
+    const script = wasQuoted && depth < 2 && ((state.shell && /^-[a-z]*c$/.test(previous)) || previous === 'eval')
+    if (script) words.push(...shellWords(current, depth + 1))
     if (wasProse) {
-      if (depth < 2 && ((shell && /^-[a-z]*c$/.test(previous)) || previous === 'eval')) words.push(...shellWords(current, depth + 1))
       // A quoted sentence in a grep's pattern slot is its pattern.
-      if (program !== undefined && PATTERN_FIRST.has(program) && !patternTaken) patternTaken = true
-      patternNext = false
+      if (program !== undefined && PATTERN_FIRST.has(program) && !state.patternTaken) state.patternTaken = true
+      // `cat "/home/me/My Project/.env"`: a path with a space, not a sentence.
+      else if (!script && program !== undefined && !METADATA_ONLY.has(program) && (FILE_READERS.has(program) || PATH_START.test(current))) words.push(current)
+      state.patternNext = false
       previous = current
       return
     }
     previous = current
+    if (script) return
     // `--env-file=.env`, `FOO=$(cat .env)`: the path sits after the `=`.
     const parts = current.split('=').filter(part => part.length > 0)
     if (program === undefined) {
@@ -150,21 +243,21 @@ export function shellWords(command: string, depth = 0): string[] {
       }
       const base = current.split('/').at(-1) ?? current
       if (COMMAND_PREFIX.has(base)) return
-      program = base
-      if (NESTED_SHELL.test(base)) shell = true
+      state.program = base
+      if (NESTED_SHELL.test(base)) state.shell = true
       return
     }
     if (METADATA_ONLY.has(program)) return
     if (PATTERN_FIRST.has(program)) {
       if (current.startsWith('-')) {
-        if (current === '-e' || current === '--regexp') patternNext = true
-        else if (/^(?:-e|--regexp=)/.test(current)) patternTaken = true
+        if (current === '-e' || current === '--regexp') state.patternNext = true
+        else if (/^(?:-e|--regexp=)/.test(current)) state.patternTaken = true
         else words.push(...parts.slice(1))
         return
       }
-      if (patternNext || !patternTaken) {
-        patternNext = false
-        patternTaken = true
+      if (state.patternNext || !state.patternTaken) {
+        state.patternNext = false
+        state.patternTaken = true
         return
       }
     }
@@ -176,14 +269,40 @@ export function shellWords(command: string, depth = 0): string[] {
       const end = text.indexOf(char, index + 1)
       const inner = text.slice(index + 1, end === -1 ? text.length : end)
       quoted = true
+      if (char === '"') substituted = true
       if (/\s/.test(inner)) prose = true
       word += inner
       index = end === -1 ? text.length : end
       continue
     }
     if (/[\s;|&<>()`]/.test(char)) {
+      const before = text[index - 1]
       flush()
-      if (/[;|&()`\n]/.test(char)) endCommand()
+      if (char === '<' || char === '>') redirect = true
+      // `2>&1`, `>&2`: what follows is a descriptor, and the command goes on.
+      else if (char === '&' && (before === '>' || before === '<')) {
+        redirect = false
+        descriptor = true
+      } else if (char === '|' && before === '>') {
+        // `>|` is a redirect that overrides noclobber, not a pipe.
+      } else if (char === '(') {
+        outer.push(state)
+        endCommand()
+      } else if (char === ')') {
+        const back = outer.pop()
+        if (back === undefined) endCommand()
+        else state = back
+      } else if (char === '`') {
+        if (ticked) {
+          const back = outer.pop()
+          if (back === undefined) endCommand()
+          else state = back
+        } else {
+          outer.push(state)
+          endCommand()
+        }
+        ticked = !ticked
+      } else if (/[;|&\n]/.test(char)) endCommand()
       continue
     }
     if (char === '\\' && index + 1 < text.length) {
@@ -242,9 +361,30 @@ export function secretInCall(tool: string, args: unknown): SecretHit | undefined
 
 const escapeRegex = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
-/** `.env` is named by "read .env", not by ".env.example" or "my.env". */
+/** Where `needle` stands as a name of its own in `text`: `.env` in "read .env", not in ".env.example" or "my.env". */
+function mentionAt(text: string, needle: string): number {
+  return new RegExp(`(?<![\\w.-])${escapeRegex(needle)}(?![\\w-])(?!\\.\\w)`).exec(text)?.index ?? -1
+}
+
 export function mentions(text: string, needle: string): boolean {
-  return new RegExp(`(?<![\\w.-])${escapeRegex(needle)}(?![\\w-])(?!\\.\\w)`).test(text)
+  return mentionAt(text, needle) !== -1
+}
+
+/** Words that turn "read .env" into its opposite, in English and Vietnamese. */
+const NEGATION = /(?<![\p{L}])(?:don'?t|do not|does not|doesn'?t|never|not|no|without|avoid|except|skip|leave|ignore|đừng|không|chớ|cấm|trừ)(?![\p{L}])/iu
+
+/**
+ * The user's words allow a file when they name it and do not say to keep away
+ * from it: "read .env and check the port" allows, "do not touch .env" does
+ * not. A sentence that negates anything before the name is read as a no, so
+ * the doubt ends in a question to the user, not in a read.
+ */
+export function permits(text: string, needle: string): boolean {
+  for (const clause of text.split(/[.!?;]\s+|\n+/)) {
+    const at = mentionAt(clause, needle)
+    if (at !== -1 && !NEGATION.test(clause.slice(0, at))) return true
+  }
+  return false
 }
 
 /** The secret files a question names, by needle. */
@@ -257,7 +397,12 @@ export function needlesIn(text: string): string[] {
   return [...needles]
 }
 
-const ALLOW = /^\s*(?:allow|yes)\b/i
+/** An option that says allow in so many words. */
+const ALLOW = /^\s*(?:allow|cho phép)(?![\p{L}])/iu
+/** A plain yes: an allowance only when the question asked for access. */
+const YES = /^\s*(?:yes|ok(?:ay)?|sure|go ahead|đồng ý|được)(?![\p{L}])/iu
+/** A question that asks to see a file, not what to do about it. */
+const ACCESS_QUESTION = /(?<![\p{L}])(?:allow|permission|permit|access|read|open|view|cat|print|cho phép|đọc|mở|xem|truy cập)(?![\p{L}])/iu
 
 interface AskArgs {
   questions?: Array<{ id?: unknown; question?: unknown }>
@@ -269,10 +414,14 @@ interface AskValue {
 }
 
 /**
- * Needles the user allowed in one `ask_user_question` round: the question
- * names the file and every picked option (or the typed answer) says allow.
+ * Needles the user allowed in one `ask_user_question` round. The question
+ * names the file and asks for access to it, and every picked option (or the
+ * typed answer) says allow or yes. A question that does not read as a request
+ * for access ("Should I add .env to .gitignore?") allows nothing on a yes; on
+ * an option named Allow it allows a file only when a call on that file is
+ * waiting (`pending`).
  */
-export function allowedByAnswer(args: unknown, value: unknown): string[] {
+export function allowedByAnswer(args: unknown, value: unknown, pending: (needle: string) => boolean = () => false): string[] {
   const asked = args as AskArgs | undefined
   const questions = Array.isArray(asked?.questions) ? asked.questions : typeof asked?.question === 'string' ? [{ question: asked.question }] : []
   const answers = Array.isArray((value as AskValue | undefined)?.answers) ? (value as AskValue).answers! : []
@@ -284,8 +433,10 @@ export function allowedByAnswer(args: unknown, value: unknown): string[] {
     const picked = Array.isArray(answer.selected) ? answer.selected.filter((item): item is string => typeof item === 'string') : []
     const typed = typeof answer.custom === 'string' && answer.custom.trim().length > 0 ? [answer.custom] : []
     const said = [...picked, ...typed]
-    if (said.length === 0 || !said.every(item => ALLOW.test(item))) return
-    allowed.push(...needlesIn(question.question))
+    if (said.length === 0 || !said.every(item => ALLOW.test(item) || YES.test(item))) return
+    const access = ACCESS_QUESTION.test(question.question)
+    const explicit = said.every(item => ALLOW.test(item))
+    allowed.push(...needlesIn(question.question).filter(needle => access || (explicit && pending(needle))))
   })
   return allowed
 }
@@ -296,6 +447,8 @@ export class SecretGrants {
   private readonly grants = new Map<string, Set<string>>()
   private readonly parents = new Map<string, string>()
   private readonly subagents = new Set<string>()
+  /** Files a call was held on, per session, with the sessions above it. */
+  private readonly holds = new Map<string, Set<string>>()
 
   /**
    * Record where a session comes from. `origin` is the session header's:
@@ -307,9 +460,32 @@ export class SecretGrants {
     if (origin === 'subagent' || process.env.CEULEN_DELEGATED === '1') this.subagents.add(id)
   }
 
-  /** The user's own latest message in a session they talk to. */
+  /**
+   * The user's own message in a session they talk to. A file it names is
+   * allowed from here on in the session; one it says to keep away from is
+   * closed again.
+   */
   request(id: string, text: string): void {
     this.requests.set(id, text)
+    const named = needlesIn(text)
+    this.grant(id, named.filter(needle => permits(text, needle)))
+    const set = this.grants.get(id)
+    if (set !== undefined) for (const needle of named) if (!permits(text, needle)) set.delete(needle)
+  }
+
+  /** A call on this file was held: a question about it is now a question of access. */
+  hold(id: string, needle: string): void {
+    const seen = new Set<string>()
+    for (let current: string | undefined = id; current !== undefined && !seen.has(current); current = this.parents.get(current)) {
+      seen.add(current)
+      const set = this.holds.get(current) ?? new Set<string>()
+      set.add(needle)
+      this.holds.set(current, set)
+    }
+  }
+
+  pending(id: string, needle: string): boolean {
+    return this.holds.get(id)?.has(needle) === true
   }
 
   grant(id: string, needles: readonly string[]): void {
@@ -324,8 +500,12 @@ export class SecretGrants {
     for (let current: string | undefined = id; current !== undefined && !seen.has(current); current = this.parents.get(current)) {
       seen.add(current)
       if (this.grants.get(current)?.has(needle) === true) return true
+      // A name `needlesIn` does not split out of the message ("my gcloud login") is found here.
       const request = this.requests.get(current)
-      if (request !== undefined && mentions(request, needle)) return true
+      if (request !== undefined && permits(request, needle)) {
+        this.grant(current, [needle])
+        return true
+      }
     }
     return false
   }
@@ -339,6 +519,7 @@ export class SecretGrants {
     this.grants.delete(id)
     this.parents.delete(id)
     this.subagents.delete(id)
+    this.holds.delete(id)
   }
 }
 

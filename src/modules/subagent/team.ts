@@ -6,7 +6,7 @@
  * no timers.
  */
 import { parseTodos, type TodoItem } from '../todoview/index.js'
-import { parseChanged, parseScope, type ScopeRule } from './scope.js'
+import { changedWords, parseChanged, parseScope, type ScopeRule } from './scope.js'
 
 /** What the lead decided about one activation after its wave's checkpoint. */
 export type Decision = 'accepted' | 'corrected' | 'taken over'
@@ -77,6 +77,8 @@ export interface TeamChild {
   readonly scopeRule?: ScopeRule
   /** The files its last report lists under CHANGED; undefined while no report has that line. */
   changed?: readonly string[]
+  /** Every word of that CHANGED line, for files with a bare name. */
+  changedWords?: readonly string[]
 }
 
 export interface TeamState {
@@ -119,6 +121,7 @@ export interface CheckpointRow {
   readonly wave: number
   readonly scope?: ScopeRule
   readonly changed?: readonly string[]
+  readonly words?: readonly string[]
 }
 
 export type TeamPhase = 'plan' | 'contract' | 'dispatch' | 'review' | 'done'
@@ -358,6 +361,12 @@ export class TeamStore {
   resume(childId: string, now: number): boolean {
     const state = this.owners.get(childId)
     if (state === undefined) return false
+    // The run that starts now writes its own report: the last one's CHANGED list is not this wave's.
+    const child = state.children.get(childId)
+    if (child !== undefined) {
+      delete child.changed
+      delete child.changedWords
+    }
     this.enter(state, childId, 'fix', now)
     this.emit()
     return true
@@ -385,7 +394,7 @@ export class TeamStore {
     this.emit()
     return wave.entries.map(entry => {
       const child = state.children.get(entry.childId)!
-      return { role: child.role, label: child.label, state: entry.state, id: entry.childId, wave: wave.index, ...(child.scopeRule === undefined ? {} : { scope: child.scopeRule }), ...(child.changed === undefined ? {} : { changed: child.changed }) }
+      return { role: child.role, label: child.label, state: entry.state, id: entry.childId, wave: wave.index, ...(child.scopeRule === undefined ? {} : { scope: child.scopeRule }), ...(child.changed === undefined ? {} : { changed: child.changed }), ...(child.changedWords === undefined ? {} : { words: child.changedWords }) }
     })
   }
 
@@ -460,7 +469,10 @@ export class TeamStore {
     if (child === undefined) return
     const { status, blocker } = parseReport(text)
     const changed = parseChanged(text)
-    if (changed !== undefined) child.changed = changed
+    if (changed !== undefined) {
+      child.changed = changed
+      child.changedWords = changedWords(text)
+    }
     if (status === undefined && blocker === undefined) return
     child.status = status ?? child.status
     child.blocker = blocker

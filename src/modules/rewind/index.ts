@@ -118,8 +118,14 @@ function plural(count: number, word: string): string {
   return `${count} ${word}${count === 1 ? '' : 's'}`
 }
 
+/** A repository created inside the tree since the snapshot is not removed: say so. */
+function keptLine(result: RestoreResult): string[] {
+  return result.kept.length === 0 ? [] : [`Left in place, because it is a repository of its own: ${result.kept.join(', ')}`]
+}
+
 export function restoreSummary(result: RestoreResult): string {
   const total = result.restored.length + result.removed.length
+  if (result.failed !== undefined) return `Files were only partly rewound: ${result.failed}. /rewind-files undo returns to the files as they were before.`
   if (total === 0) return 'Files already match that message: nothing to put back.'
   const parts = [
     ...(result.restored.length === 0 ? [] : [`${plural(result.restored.length, 'file')} put back`]),
@@ -205,7 +211,7 @@ export function apply(ctx: PluginContext): void {
       if (repo === undefined) return
       const tree = await queued(repo.root, () => snapshotTree(repo))
       if (tree === undefined) {
-        logLine('rewind', `no snapshot for turn ${seq} of ${id}: git did not finish`)
+        logLine('rewind', `no snapshot for turn ${seq} of ${id}: ${repo.problem ?? 'git did not finish'}`)
         return
       }
       // The message that opened the turn is spliced right after the turn starts.
@@ -258,14 +264,20 @@ export function apply(ctx: PluginContext): void {
         const repo = await repoFor(known.root)
         if (repo === undefined) return { kind: 'error', text: `${known.root} is not a git repository any more.` }
         const undo = record.undo
-        const result = await queued(repo.root, () => restoreTree(repo, undo.tree))
-        if (result === undefined) return { kind: 'error', text: 'git did not finish: files were left as they are.' }
-        // Undoing twice goes back to the rewound files.
-        await updateRecord(session, known.root, next => {
-          next.undo = { tree: result.before, at: Date.now() }
-        })
-        logLine('rewind', `file rewind undone in ${session}: ${result.restored.length} restored, ${result.removed.length} removed`)
-        return { kind: 'success', text: `File rewind undone: ${plural(result.restored.length, 'file')} put back, ${plural(result.removed.length, 'file')} removed. /rewind-files undo again returns to the rewound files.` }
+        try {
+          const result = await queued(repo.root, () => restoreTree(repo, undo.tree))
+          if (result === undefined) return { kind: 'error', text: `Files were left as they are: ${repo.problem ?? 'git did not finish'}.` }
+          // Undoing twice goes back to the rewound files.
+          await updateRecord(session, known.root, next => {
+            next.undo = { tree: result.before, at: Date.now() }
+          })
+          logLine('rewind', `file rewind undone in ${session}: ${result.restored.length} restored, ${result.removed.length} removed${result.failed === undefined ? '' : ` · stopped: ${result.failed}`}`)
+          if (result.failed !== undefined) return { kind: 'error', text: `The undo stopped part-way: ${result.failed}. /rewind-files undo again returns to the files as they were before it.` }
+          return { kind: 'success', text: [`File rewind undone: ${plural(result.restored.length, 'file')} put back, ${plural(result.removed.length, 'file')} removed. /rewind-files undo again returns to the rewound files.`, ...keptLine(result)].join('\n') }
+        } catch (error) {
+          logLine('rewind', `undo failed: ${errorMessage(error)}`)
+          return { kind: 'error', text: `The file rewind was not undone: ${errorMessage(error).slice(0, 200)}` }
+        }
       }
       if (action !== 'to') return { kind: 'error', text: 'usage: /rewind-files [list | to <n> | undo]' }
       const pick = Number(args[1])
@@ -276,11 +288,13 @@ export function apply(ctx: PluginContext): void {
       if (repo === undefined) return { kind: 'error', text: `${known.root} is not a git repository any more.` }
       try {
         const result = await queued(repo.root, () => restoreTree(repo, turn.tree))
-        if (result === undefined) return { kind: 'error', text: 'git did not finish: files were left as they are.' }
-        if (result.restored.length + result.removed.length > 0) await updateRecord(session, known.root, next => {
+        if (result === undefined) return { kind: 'error', text: `Files were left as they are: ${repo.problem ?? 'git did not finish'}.` }
+        // The way back is saved before anything is said about the result, also for a restore that stopped part-way.
+        if (result.restored.length + result.removed.length > 0 || result.failed !== undefined) await updateRecord(session, known.root, next => {
           next.undo = { tree: result.before, at: Date.now() }
         })
-        logLine('rewind', `files rewound to turn ${turn.seq} in ${session}: ${result.restored.length} restored, ${result.removed.length} removed`)
+        logLine('rewind', `files rewound to turn ${turn.seq} in ${session}: ${result.restored.length} restored, ${result.removed.length} removed${result.failed === undefined ? '' : ` · stopped: ${result.failed}`}`)
+        if (result.failed !== undefined) return { kind: 'error', text: restoreSummary(result) }
         const files = [...result.restored, ...result.removed.map(path => `${path} (removed)`)]
         return {
           kind: 'success',
@@ -288,6 +302,7 @@ export function apply(ctx: PluginContext): void {
             `${restoreSummary(result)}`,
             `Back to: ${clock(turn.at)} UTC ${preview(turn)}`,
             ...(files.length === 0 ? [] : [files.length <= 12 ? files.join(', ') : `${files.slice(0, 12).join(', ')} (+${files.length - 12} more)`]),
+            ...keptLine(result),
             ...(files.length === 0 ? [] : ['The conversation is unchanged: rewind it to the same message, or tell the agent that the files went back, so it does not build on edits that are gone.']),
           ].join('\n'),
         }

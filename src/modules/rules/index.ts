@@ -156,7 +156,7 @@ export function apply(ctx: PluginContext): void {
     const decision = await next() as { kind?: string; content?: unknown; value?: unknown } | undefined
     const id = exec?.agent?.session?.id
     if (id !== undefined && exec.name !== undefined && ASK_TOOLS.has(exec.name) && result?.isError !== true) {
-      const allowed = allowedByAnswer(exec.arguments, result?.value)
+      const allowed = allowedByAnswer(exec.arguments, result?.value, needle => grants.pending(String(id), needle))
       if (allowed.length > 0) {
         grants.grant(String(id), allowed)
         logLine('rules', `secret guard: the user allowed ${allowed.join(', ')}`)
@@ -191,6 +191,7 @@ export function apply(ctx: PluginContext): void {
     const session = String(id)
     grants.parent(session, exec.agent?.session?.header?.parentSession, exec.agent?.session?.header?.origin)
     if (grants.allowed(session, hit.needle)) return next()
+    grants.hold(session, hit.needle)
     logLine('rules', `secret guard held ${tool}: ${clampText(hit.path, 160)}`)
     return { kind: 'deny', reason: secretDenyReason(tool, hit, grants.delegated(session)) }
   })

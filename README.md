@@ -785,6 +785,11 @@ removed at startup.
 - The conversation is not rewound. Rewind it to the same message yourself, or
   tell the agent the files went back.
 - A session you rewound or forked can go back through its parent's messages.
+- A repository cloned or created inside the project after that message is
+  left where it is, and the answer names it: its files are in no snapshot, so
+  removing it could not be undone.
+- If a rewind stops part-way (a file it may not write), the answer says so
+  and `/rewind-files undo` returns to the files as they were before it.
 - The command does not appear inside the TUI's own rewind pane.
   `/ceulen module off rewind` stops the snapshots.
 
@@ -1125,10 +1130,14 @@ file is not run. The model is told to ask you, and the same call goes through
 once you allow that file:
 
 - you named the file in your own message ("read .env and check the port"), or
-- you picked **Allow** on a question that names it.
+- you picked **Allow** on a question that asks to read it.
 
-An allowance is for that file and that session. Subagents inherit what their
-lead was allowed; a subagent's brief allows nothing, because a model wrote it.
+An allowance is for that file and that session. A message that says to keep
+away from a file ("do not touch .env") allows nothing and closes the file
+again if it was open. A yes to another kind of question about the file
+("Should I add .env to .gitignore?") allows nothing either. Subagents inherit
+what their lead was allowed; a subagent's brief allows nothing, because a
+model wrote it.
 
 | Covered | Examples |
 |---|---|
@@ -1138,10 +1147,13 @@ lead was allowed; a subagent's brief allows nothing, because a model wrote it.
 | agent credential stores | `~/.dsh/.credentials.yaml`, `~/.claude/.credentials.json`, `~/.codex/auth.json` |
 
 The guard reads the path arguments of `read`, `grep`, `edit` and `write`, the
-files of an `apply_patch`, and the words of a `bash` command. A quoted sentence
-(a commit message, an `echo`) and the body of a heredoc are not read as paths.
-`glob` is not held: it returns names, not contents. Neither is a command that
-only asks about a file (`ls`, `test -f`, `stat`), nor the pattern of a `grep`.
+files of an `apply_patch`, and the words of a `bash` command. In a command it
+follows a quoted path with spaces in it, what a `$(…)` or a backtick runs,
+the file a `<` or `>` reads or overwrites, and the names a pattern such as
+`.env*` can expand to. A quoted sentence (a commit message, an `echo`) and the
+body of a heredoc are not read as paths. `glob` is not held: it returns names,
+not contents. Neither is a command that only asks about a file (`ls`,
+`test -f`, `stat`), nor the pattern of a `grep`.
 
 A search over the whole project names no credentials file and still finds
 them. So the result of `grep` and of a shell command is read as well: a line
@@ -1149,8 +1161,8 @@ that comes from a credentials file you have not allowed is replaced by a note
 that says how to ask for it.
 
 Two limits. The guard is a scan of what a call says and of what a search
-returns: a path a script builds at run time, or a program that prints a file
-without naming it, is not seen. And DSH itself reads the `.env` of the
+returns: a path held in a variable or built by a script at run time, or a
+program that prints a file without naming it, is not seen. And DSH itself reads the `.env` of the
 directory it starts in and gives those variables to shell commands, leaving out
 the ones whose names look like a secret (`API_TOKEN`). A password under a plain
 name (`DATABASE_URL`) is in the shell's environment whatever this setting says.
@@ -1283,6 +1295,39 @@ For the stock behaviour, add this to your profile's `cordis.patch.yml`:
 
 Each version has a tarball and checksums on its
 [release page](https://github.com/VietDo1804/Ceulen-DSH/releases), where one exists.
+
+### Unreleased
+
+Ten defects in what 0.2.18 added, found in a review of that release.
+
+- **Fixed: shell commands the secret-file guard did not hold.** A path in
+  quotes with a space in it (`cat "/home/me/My Project/.env"`), a file read
+  inside `$(…)` or backticks, the target of a redirect (`$(<.env)`,
+  `echo X=1 > .env`), a path after a substitution (`cat $(pwd)/.env`) and a
+  glob (`cat .env*`) all ran without a question.
+- **Fixed: a yes that was not about access allowed the file.** "Should I add
+  .env to .gitignore?" answered with Yes opened `.env` for the session. The
+  question now has to ask for access, or follow a call that was held on that
+  file.
+- **Fixed: naming a file allowed it for one message only.** It is for the
+  session, as documented. "Do not read .env" was also read as naming the
+  file; it now allows nothing and closes a file that was open.
+- **Fixed: `/rewind-files` after a repository was cloned into the project, or
+  a file became a directory.** It wrote the old files back, then reported a
+  failure and kept no undo. A nested repository is now left in place and
+  named, and a rewind that stops part-way can be undone.
+- **Fixed: snapshots that stopped for good.** One git run that passed the
+  10-second limit left a lock behind, and a repository inside the project
+  with no commit yet made every snapshot fail without a reason in the log.
+- **Fixed: false notices at team checkpoints.** A scoped path with a word such
+  as `not` in it (`app/not-found.tsx`) turned the rest of the Scope into
+  exclusions; `Dockerfile`, `Makefile` and other files without an extension
+  were dropped from `CHANGED:`; a corrected child kept the list of its
+  earlier run.
+- **Fixed: the destructive-command gate.** `grep -rn shred docs` and a commit
+  message that says `mkfs` were gated; `rsync --del` was not.
+- **Changed:** snapshot stores of a team lead whose process ended are removed
+  at startup after a day.
 
 ### 0.2.18 — 30 Nov 2026
 

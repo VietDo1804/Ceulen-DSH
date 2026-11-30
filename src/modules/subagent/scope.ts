@@ -33,9 +33,16 @@ const READ_ONLY = /\bread[- ]only\b/i
 
 const clean = (token: string): string => token.replace(/^[`"'(<[]+|[`"')>\],;:.]+$/g, '').replace(/^\.\//, '')
 
+/** Files at a project's root that have no extension to be known by. */
+const BARE_FILES = /^(?:Dockerfile|Containerfile|Makefile|GNUmakefile|Rakefile|Gemfile|Procfile|Brewfile|Pipfile|Podfile|Fastfile|Justfile|justfile|Jenkinsfile|Vagrantfile|Caddyfile|Tiltfile|LICENSE|LICENCE|NOTICE|README|CHANGELOG|CODEOWNERS|AUTHORS|COPYING|VERSION)$/
+
+/** The characters a path is written in. */
+const PATH_CHARS = /^[\w@.\-/*+[\]{}~]+$/
+
 /** A token that names a file, a directory or a glob — not a word, a number or a budget. */
 function pathLike(token: string): boolean {
-  if (token.length < 2 || token.length > 200 || !/^[\w@.\-/*+[\]{}~]+$/.test(token)) return false
+  if (token.length < 2 || token.length > 200 || !PATH_CHARS.test(token)) return false
+  if (BARE_FILES.test(token)) return true
   if (/^\d+([.,]\d+)*$/.test(token) || /^v?\d+\.\d+/.test(token)) return false
   if (/^(?:e\.g|i\.e|etc|vs)$/i.test(token)) return false
   return token.includes('/') || token.includes('*') || /\.[A-Za-z][\w]{0,7}$/.test(token) || /^\.[\w-]+$/.test(token)
@@ -63,12 +70,10 @@ export function parseScope(task: string): ScopeRule | undefined {
   for (const clause of block.split(/[\n;]|\.\s/)) {
     let excluding = false
     for (const raw of clause.split(/[\s,]+/)) {
-      if (EXCLUDE.test(raw)) {
-        excluding = true
-        continue
-      }
       const token = clean(raw)
+      // A path is a path even when a word of it reads as an exclusion (`app/not-found.tsx`).
       if (pathLike(token)) (excluding ? deny : allow).push(token)
+      else if (EXCLUDE.test(raw)) excluding = true
     }
   }
   const readOnly = READ_ONLY.test(block) && allow.length === 0
@@ -90,6 +95,20 @@ export function parseChanged(report: string): string[] | undefined {
     if (pathLike(token) && !token.includes('*')) files.add(token)
   }
   return [...files]
+}
+
+/**
+ * Every word of the last `CHANGED:` block, path-like or not. A file with a
+ * bare name (`bin`, `Taskfile`) cannot be told from a word, so it is not
+ * taken as reported for the scope check; it is enough to keep that file out
+ * of the "no report lists it" notice.
+ */
+export function changedWords(report: string): string[] {
+  let last: RegExpExecArray | undefined
+  for (const match of report.matchAll(new RegExp(LABEL('CHANGED').source, 'gim'))) last = match
+  if (last === undefined) return []
+  const block = fieldBlock(LABEL('CHANGED'), report.slice(last.index), REPORT_LABEL) ?? ''
+  return [...new Set(block.split(/[\s,]+/).map(clean).filter(token => token.length > 0 && token.length <= 200 && PATH_CHARS.test(token)))]
 }
 
 function globToRegex(glob: string): RegExp {
@@ -136,6 +155,8 @@ export interface ScopedChild {
   readonly scope?: ScopeRule
   /** Undefined: the report had no CHANGED line. */
   readonly changed?: readonly string[]
+  /** Every word of that line: see {@link changedWords}. */
+  readonly words?: readonly string[]
 }
 
 const LIST_CAP = 8
@@ -170,7 +191,7 @@ export function reportFindings(children: readonly ScopedChild[], cwd?: string, b
 
 /** Files the working tree shows changed in the wave that no report names. */
 export function unreported(actual: readonly string[], children: readonly ScopedChild[], cwd?: string, base?: string): string[] {
-  const reported = new Set(children.flatMap(child => (child.changed ?? []).map(path => normalizePath(path, cwd, base))))
+  const reported = new Set(children.flatMap(child => [...(child.changed ?? []), ...(child.words ?? [])].map(path => normalizePath(path, cwd, base))))
   // The plan, the board and the contract under .dsh are the lead's own writes.
   return actual.filter(path => !reported.has(path) && !path.startsWith('.dsh/') && !path.includes('/.dsh/'))
 }
