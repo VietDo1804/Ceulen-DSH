@@ -12,6 +12,19 @@ turn off.
 
 [All versions](#changelog) · [release pages](https://github.com/VietDo1804/Ceulen-DSH/releases)
 
+### 0.2.19 — 30 Nov 2026
+
+Fixes for what 0.2.18 added, found in a review of that release.
+
+| | |
+|---|---|
+| **Fixed: shell commands the secret-file guard did not hold** | A path in quotes with a space in it, a file read inside `$(…)` or backticks, the target of a redirect and a glob such as `.env*` all ran without a question. [Secret files](#secret-files) |
+| **Fixed: what counts as your permission** | Naming a file allows it for the session, not for one message. "Do not read .env" allows nothing. A yes to a question that only mentions the file ("Should I add .env to .gitignore?") no longer opens it. |
+| **Fixed: `/rewind-files` next to a cloned repository** | A rewind after a repository was cloned into the project wrote files back, reported a failure and kept no undo. The repository is now left in place and named, and a rewind that stops part-way can be undone. [Rewinding files](#rewinding-files) |
+| **Fixed: snapshots that stopped for good** | A git run that passed its time limit left a lock behind, and a repository with no commit inside the project made every snapshot fail. |
+| **Fixed: false notices at team checkpoints** | `app/not-found.tsx` in a Scope was read as an exclusion, and `Dockerfile` or `Makefile` under `CHANGED:` was not counted. |
+| **Fixed: the destructive-command gate** | `grep -rn shred docs` was gated and `rsync --del` was not. |
+
 ### 0.2.18 — 30 Nov 2026
 
 | | |
@@ -23,12 +36,6 @@ turn off.
 | **Changed: goals and failed responses** | A goal stops at once on a rejected key, no credit or an unknown model, with the provider's words. A malformed or cut-off response is retried twice. [Goal recovery](#goal-recovery) |
 | **Changed: Brave search without a Brave key** | A profile pinned to Brave searches through DeepSeek's own search instead of failing. |
 | **Fixed: the team board reads a child's final answer** | On DSH 0.2.2-rc.5 a handoff report reached the lead's board only when the child sent it as a message. |
-
-### 0.2.17 — 29 Nov 2026
-
-| | |
-|---|---|
-| **Fixed: `/ceulen` lists only the modules that run** | A module you had switched off was still printed under `mounted:` and counted as mounted. It now has its own `disabled:` line, and the count is the number of modules that run. |
 
 ## Contents
 
@@ -102,7 +109,7 @@ DSH has no `tui` template, so the second command installs two things into the
 `dsh plugin`, which runs the package manager inside the profile and mounts
 the bundle there; a plain `npm install ceulen-dsh` only downloads it.
 
-To pin a release, name it: `ceulen-dsh@0.2.18`.
+To pin a release, name it: `ceulen-dsh@0.2.19`.
 
 ### Install a release tarball
 
@@ -112,7 +119,7 @@ then:
 
 ```sh
 npm install -g @deepseek-ai/dsh@0.2.2-rc.5
-dsh plugin --profile tui add @deepseek-harness-tui/dsh-tui@0.20.2 file:/absolute/path/to/ceulen-dsh-0.2.18.tgz
+dsh plugin --profile tui add @deepseek-harness-tui/dsh-tui@0.20.2 file:/absolute/path/to/ceulen-dsh-0.2.19.tgz
 dsh --profile tui
 ```
 
@@ -129,13 +136,13 @@ npm ci --include=dev
 ./release/build.sh
 
 # Install BOTH the TUI app and this bundle into a new profile.
-./release/install.sh --profile tui --with-tui --tarball "$PWD/release/ceulen-dsh-0.2.18.tgz"
+./release/install.sh --profile tui --with-tui --tarball "$PWD/release/ceulen-dsh-0.2.19.tgz"
 dsh --profile tui
 ```
 
 The installer creates the profile under `${DSH_HOME:-$HOME/.dsh}/profiles/tui`
 and does not replace an existing profile's settings. To share the build, send
-`release/ceulen-dsh-0.2.18.tgz`; the other machine needs no clone and no build.
+`release/ceulen-dsh-0.2.19.tgz`; the other machine needs no clone and no build.
 
 ### Develop from a checkout
 
@@ -162,7 +169,7 @@ not hot-reload.
 /ceulen doctor   # compatibility and optional-backend diagnostics
 ```
 
-`/ceulen` shows the release line (`ceulen-dsh 0.2.18 (stable)`), the pinned
+`/ceulen` shows the release line (`ceulen-dsh 0.2.19 (stable)`), the pinned
 Ceulen version, and which modules are mounted. The bundle composes 34 rows.
 
 ### Update
@@ -180,7 +187,7 @@ again to load it; plugin code is not hot-reloaded. Settings and sessions are kep
 From a terminal it is one command as well, with the version written out:
 
 ```sh
-dsh plugin --profile tui add ceulen-dsh@0.2.18
+dsh plugin --profile tui add ceulen-dsh@0.2.19
 ```
 
 `/ceulen upgrade` prints that line with your profile and the current version.
@@ -194,7 +201,7 @@ and `--apply` says so instead of changing where the bundle comes from.
 
 ### Release line
 
-`package.json` carries this bundle's own version (`0.2.18`) plus
+`package.json` carries this bundle's own version (`0.2.19`) plus
 `release: { line: "stable", distTag: "stable" }`. The upstream Ceulen version it
 tracks lives in `upstream.lock.json` (`0.31.0`). The update check follows the
 `stable` npm dist-tag only, and reports `unknown` when that tag is missing
@@ -1296,7 +1303,7 @@ For the stock behaviour, add this to your profile's `cordis.patch.yml`:
 Each version has a tarball and checksums on its
 [release page](https://github.com/VietDo1804/Ceulen-DSH/releases), where one exists.
 
-### Unreleased
+### 0.2.19 — 30 Nov 2026
 
 Ten defects in what 0.2.18 added, found in a review of that release.
 
