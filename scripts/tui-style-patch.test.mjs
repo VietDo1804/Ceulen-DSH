@@ -73,6 +73,15 @@ for (const version of ['0.20.0', '0.20.1', '0.20.2']) {
       writeFileSync(helperFile, helper) // recover an orphan helper beside stock files
       run('style', 'apply')
       run('style', 'check')
+      // A tree patched by an older ceulen (other style modules): apply refreshes them, revert still restores stock.
+      const threadFile = join(root, 'lib/types/uiStyleThread.js')
+      const thread = readFileSync(threadFile, 'utf8')
+      writeFileSync(threadFile, thread + '\n// older ceulen\n')
+      run('style', 'check', 1)
+      run('style', 'apply')
+      run('style', 'check')
+      assert.equal(readFileSync(threadFile, 'utf8'), thread)
+      writeFileSync(threadFile, thread + '\n// older ceulen\n')
       run('style', 'revert')
       assert.deepEqual(snapshot(root), stock)
       const pkg = join(root, 'package.json')

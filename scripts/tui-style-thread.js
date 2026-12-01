@@ -36,6 +36,8 @@ const DIFF_ROWS = 10;
 const OUTPUT_TAIL = 8;
 const ERROR_ROWS = 6;
 const OPEN_ROWS = 400;
+/** A settled codemode row keeps this many of its nested calls in view. */
+const CALL_ROWS = 8;
 
 export function threadFamily(name, category, card) {
     const n = String(name ?? '').toLowerCase();
@@ -282,6 +284,20 @@ export function renderThreadTool(o) {
     else if (view?.card === 'files') {
         body.push(...skinsFileRows(o.lines, o.onOpenFile));
     }
+    else if (family === 'code' && !open && !isRunning) {
+        // Codemode folds to its nested calls (`✓ web_image {…} 12.3s`) and, for a failed
+        // script, its status and error lines; the output and the script open with the row.
+        // The host caps a collapsed card's lines at three, so the calls come from the full result.
+        const lines = Array.isArray(view?.content)
+            ? view.content.filter(block => block?.type === 'text').flatMap(block => String(block.text ?? '').split('\n')).map(text => ({ text }))
+            : (o.lines ?? []).filter(line => line.tone !== 'hint');
+        const calls = lines.filter(line => /^(?:[✓×] |Script failed|Script error)/.test(line.text ?? ''));
+        const shown = calls.slice(0, CALL_ROWS);
+        expandable = lines.some(line => String(line.text ?? '').trim() !== '') && lines.length > shown.length;
+        body.push(...shown.map((line, index) => hang(_jsx(Text, { color: line.text.startsWith('✓') ? 'subtle' : 'error', wrap: 'truncate-end', children: line.text }), 'c' + index)));
+        if (calls.length > shown.length)
+            body.push(moreRow(calls.length - shown.length, 'c-more'));
+    }
     else {
         const lines = (o.lines ?? []).filter(line => line.tone !== 'hint');
         expandable = lines.length > 0;
@@ -315,8 +331,10 @@ export function renderThreadTool(o) {
     const row = _jsxs(Box, { flexDirection: 'row', width: o.columns, children: [
         glyph,
         _jsx(Box, { flexShrink: 0, children: _jsx(Text, { bold: true, color: failed ? 'error' : lane ? 'toolDotTask' : 'text', children: name }) }),
-        _jsx(Box, { flexGrow: 1, flexShrink: 1, paddingLeft: 1, children: _jsx(Text, { color: failed ? 'error' : 'subtle', wrap: 'truncate-end', children: target }) }),
+        // The time sits right after the target, not at the far edge of a wide terminal.
+        _jsx(Box, { flexShrink: 1, paddingLeft: 1, children: _jsx(Text, { color: failed ? 'error' : 'subtle', wrap: 'truncate-end', children: target }) }),
         _jsx(Box, { flexShrink: 0, paddingLeft: 2, children: _jsx(Text, { children: meta }) }),
+        _jsx(Box, { flexGrow: 1 }),
     ] });
     return _jsxs(Box, { ref: viewportRef, flexDirection: 'column', width: o.columns, marginTop: marginTopOnTurn ? 1 : 0, onClick,
         backgroundColor: isSelected ? 'messageActionsBackground' : undefined,

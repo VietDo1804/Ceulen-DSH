@@ -436,6 +436,15 @@ try {
     console.log('dsh-tui ' + version + ' UI style patch ' + (applied ? 'applied' : 'NOT applied'))
     process.exit(applied ? 0 : 1)
   }
+  // Patched by an older ceulen whose style modules differ from these: apply
+  // refreshes the modules in place, revert restores the stock files as usual.
+  const swapsPatched = swaps.every(([file, , patched]) => count(sources.get(file), patched) === 1)
+  const stale = !applied && swapsPatched && prefs === UI_STYLE && created.every(([file]) => existsSync(join(root, file)))
+  if (action === 'apply' && stale) {
+    for (const [file, text] of created) writeFileSync(join(root, file), text)
+    console.log('UI style patch refreshed on dsh-tui ' + version + '. Restart the TUI.')
+    process.exit(0)
+  }
   if ((action === 'apply' && applied) || (action === 'revert' && stock)) {
     if (action === 'revert') for (const [file] of created) if (existsSync(join(root, file))) unlinkSync(join(root, file))
     console.log('UI style patch already ' + (applied ? 'applied' : 'stock'))
@@ -444,7 +453,7 @@ try {
   // A prefix anchor matches its own patched form, so apply requires the whole
   // tree to be stock: an interrupted apply (patched files, no uiStyle.js) must
   // fail loudly instead of injecting a second copy of the props.
-  if (action === 'apply' ? !stock : (prefs !== UI_STYLE || !ours)) fail('the tree does not match the expected stock or patched state. Nothing written.')
+  if (action === 'apply' ? !stock : (prefs !== UI_STYLE || !(ours || stale))) fail('the tree does not match the expected stock or patched state. Nothing written.')
   // Validate every anchor before writing any file, including the newly created module.
   for (const [file, original, patched] of swaps) {
     const from = action === 'apply' ? original : patched

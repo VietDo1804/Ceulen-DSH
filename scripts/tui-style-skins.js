@@ -395,7 +395,8 @@ export function renderSkinsSpinner({ viewportRef, mode, time, reducedMotion, ela
 }
 
 /** Plan-limit meters from the ceulen usage field (`Go · 5h 98% 1H · W 79% 3D · M 3% 3D`,
- *  percent = what is LEFT). The context meter stays in the stock footer, which already shows it. */
+ *  percent = what is LEFT). The context meter stays in the stock footer, which already shows it.
+ *  Every provider (Go, Codex, Z.ai, …) writes this same field, so the band reads them all. */
 export function skinsMeters(fields) {
     let provider;
     const meters = [];
@@ -408,7 +409,7 @@ export function skinsMeters(fields) {
         if (provider === undefined && head !== undefined && head !== '' && !/^(5h|W|M) \d/.test(head))
             provider = head;
         for (const match of found)
-            meters.push({ label: match[1] === 'W' ? '7d' : match[1] === 'M' ? 'month' : '5h', percent: Math.max(0, Math.min(100, 100 - Number(match[2]))), reset: match[3] });
+            meters.push({ window: match[1], label: match[1] === 'W' ? '7d' : match[1] === 'M' ? 'month' : '5h', percent: Math.max(0, Math.min(100, 100 - Number(match[2]))), reset: match[3] });
     }
     return { provider, meters };
 }
@@ -455,6 +456,14 @@ export function renderSkinsThinkingLabel(label, frame, hovered) {
         })] });
 }
 
+/** What the band prints after a meter: the time left in its window (`4h`, `5D`,
+ *  `21D`, minutes as `30m`); the window's own name only when no reset is known. */
+export function skinsMeterLabel(meter) {
+    if (meter.reset === undefined)
+        return meter.label;
+    return meter.reset.replace(/H$/, 'h').replace(/M$/, 'm');
+}
+
 export function SkinsUsageBand({ fields }) {
     const { provider, meters } = skinsMeters(fields);
     if (meters.length === 0)
@@ -469,8 +478,8 @@ export function SkinsUsageBand({ fields }) {
                 _jsx(Text, { color: tone, children: '▰'.repeat(filled) }),
                 _jsx(Text, { color: 'subtle', children: '▱'.repeat(8 - filled) }),
                 _jsx(Text, { color: tone, bold: true, children: ' ' + meter.percent + '%' }),
-                _jsx(Text, { color: 'subtle', children: ' ' + meter.label + (meter.reset === undefined ? '' : ' · ' + meter.reset) }),
-            ] }, meter.label);
+                _jsx(Text, { color: 'subtle', children: ' ' + skinsMeterLabel(meter) }),
+            ] }, meter.window);
         }),
     ] });
 }
