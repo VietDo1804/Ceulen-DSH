@@ -376,8 +376,10 @@ export function ThreadLane({ subagent, marginTopOnTurn, onClick }) {
         _jsxs(Box, { flexDirection: 'row', children: [
             running ? _jsx(ThreadSpin, {}) : _jsx(Box, { flexShrink: 0, width: 2, children: _jsx(Text, { color: failed ? 'error' : 'toolDotTask', bold: true, children: failed ? '✗' : '◈' }) }),
             _jsx(Box, { flexShrink: 0, children: _jsx(Text, { bold: true, color: failed ? 'error' : 'toolDotTask', children: subagent.name ?? 'agent' }) }),
-            _jsx(Box, { flexGrow: 1, flexShrink: 1, paddingLeft: 1, children: _jsx(Text, { color: 'subtle', wrap: 'truncate-end', children: firstLine(subagent.description) }) }),
+            // Like a call's time: the count and the clock follow the task, not the far edge of a wide terminal.
+            _jsx(Box, { flexShrink: 1, paddingLeft: 1, children: _jsx(Text, { color: 'subtle', wrap: 'truncate-end', children: firstLine(subagent.description) }) }),
             _jsx(Box, { flexShrink: 0, paddingLeft: 2, children: _jsx(Text, { color: 'subtle', children: calls + ' call' + (calls === 1 ? '' : 's') + ' · ' + clock }) }),
+            _jsx(Box, { flexGrow: 1 }),
         ] }),
         !running && answer !== '' ? hang(_jsx(Text, { color: failed ? 'error' : 'subtle', wrap: 'truncate-end', children: answer }), 'answer') : null,
     ] });
