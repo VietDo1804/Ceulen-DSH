@@ -138,6 +138,17 @@ export interface CeulenSettings {
     thinking: Record<string, ReasoningEffort>
     /** Per-role DSH agent preset; omission inherits the parent's composition. */
     presets: Record<string, string>
+    /** The agent team of orchestrator mode. */
+    team: {
+      /** An agent that gets its next task at or above this share of its context window is compacted first; 0 turns that off. */
+      compactAt: number
+      /** A running agent silent for this many minutes is reported to the lead as stalled; 0 turns that off. */
+      stallMinutes: number
+      /** A message an agent's inbox accepted and no step picked up after this many seconds shows as a problem; 0 turns that off. */
+      deliverSeconds: number
+      /** Ignored paths linked into an agent's own copy of the project (`isolate`), relative to the repository top. */
+      copyLinks: string[]
+    }
     /** Delegation notices for lead routes matching `models` (substring of provider/model; `*` = all; [] = off). */
     nudge: {
       models: string[]
@@ -237,7 +248,7 @@ export function defaultSettings(): CeulenSettings {
     rtk: { enabled: true },
     steering: { models: ['deepseek-v4.1-flash', 'deepseek-flash'], bashLookups: 'redirect', cold: [], coldModels: [] },
     // ponytail: `*` = inherit the parent route, so a fresh install assumes no provider.
-    subagent: { roles: { fast: ['*'], coder: ['*'], smart: ['*'] }, models: {}, thinking: {}, presets: {}, nudge: { models: ['deepseek-v4.1-flash', 'deepseek-flash'], discoveryAfter: 10, reviewAfterFiles: 3, reconMinContext: 60_000 } },
+    subagent: { roles: { fast: ['*'], coder: ['*'], smart: ['*'] }, models: {}, thinking: {}, presets: {}, team: { compactAt: 0.5, stallMinutes: 6, deliverSeconds: 120, copyLinks: ['node_modules'] }, nudge: { models: ['deepseek-v4.1-flash', 'deepseek-flash'], discoveryAfter: 10, reviewAfterFiles: 3, reconMinContext: 60_000 } },
     // Both phases inherit the client's model until a route is configured.
     plan: { model: '', implement: '', fallbacks: [], implementFallbacks: [] },
     usage: { enabled: true, showStatus: true, intervalMinutes: 5, providers: [] },
@@ -363,6 +374,7 @@ export function normalizeSettings(raw: unknown, env = true): CeulenSettings {
   const steering = isRecord(raw.steering) ? raw.steering : {}
   const subagent = isRecord(raw.subagent) ? raw.subagent : {}
   const nudge = isRecord(subagent.nudge) ? subagent.nudge : {}
+  const teamRaw = isRecord(subagent.team) ? subagent.team : {}
   const plan = isRecord(raw.plan) ? raw.plan : {}
   const usage = isRecord(raw.usage) ? raw.usage : {}
   const agentbar = isRecord(raw.agentbar) ? raw.agentbar : {}
@@ -449,6 +461,13 @@ export function normalizeSettings(raw: unknown, env = true): CeulenSettings {
       models: stringRecord(subagent.models),
       thinking: effortRecord(subagent.thinking),
       presets: stringRecord(subagent.presets),
+      team: {
+        compactAt: typeof teamRaw.compactAt === 'number' && teamRaw.compactAt >= 0 && teamRaw.compactAt < 1 ? teamRaw.compactAt : base.subagent.team.compactAt,
+        stallMinutes: num(teamRaw.stallMinutes, base.subagent.team.stallMinutes, 0, 240),
+        deliverSeconds: num(teamRaw.deliverSeconds, base.subagent.team.deliverSeconds, 0, 3600),
+        // A link is a name inside the project: nothing absolute, nothing that climbs out.
+        copyLinks: Array.isArray(teamRaw.copyLinks) ? strArray(teamRaw.copyLinks).filter(name => !name.startsWith('/') && !name.split(/[\\/]/).includes('..')) : base.subagent.team.copyLinks,
+      },
       nudge: {
         models: Array.isArray(nudge.models) ? strArray(nudge.models) : base.subagent.nudge.models,
         discoveryAfter: num(nudge.discoveryAfter, base.subagent.nudge.discoveryAfter, 0, 50),

@@ -179,7 +179,8 @@ function hits(state: TeamState): Map<string, Hit> {
     if (!ofPlan(state, wave)) continue
     for (const entry of wave.entries) {
       const child = state.children.get(entry.childId)
-      for (const id of child?.brief.task?.split(' ') ?? []) if (id !== '') latest.set(id, { wave, entry, child: child! })
+      // A follow-up (T3.f1) is work on its task: the map shows it on T3's row.
+      for (const id of (entry.brief ?? child?.brief)?.task?.split(' ') ?? []) if (id !== '' && child !== undefined) latest.set(id.replace(/\.f\d+$/, ''), { wave, entry, child })
     }
   }
   return latest
@@ -196,11 +197,16 @@ function entryStanding({ wave, entry, child }: Hit, todos: readonly TodoItem[] |
   }
   if (entry.decision === 'accepted') return standing('done', 'success', 1, { done: true })
   if (entry.decision === 'corrected') return standing('fix sent', 'warning', 0.5)
+  if (entry.decision === 'followed up') return standing('follow-up', 'accent', 0.75)
+  if (entry.state === 'paused') return standing('paused', 'accent', 0.5)
   if (entry.decision === 'taken over') return standing('taken over', 'warning', 1)
   if (entry.state === 'aborted') return standing('cancelled', 'warning', 0)
   if (entry.state !== 'completed') return standing('failed', 'error', 0)
-  if (child.status === 'blocked') return standing('blocked', 'warning', 0.5)
-  if (child.status === 'partial') return standing('partial', 'warning', 0.5)
+  // An agent that has moved on to another task reports on that one: this run keeps its own report.
+  const status = (entry.report ?? child).status
+  if (status === 'blocked') return standing('blocked', 'warning', 0.5)
+  if (status === 'partial') return standing('partial', 'warning', 0.5)
+  if (entry.passed === true) return standing('not reviewed', 'warning', 1)
   // Handed off inside a running wave; after the checkpoint it is the lead's to judge.
   return wave.settledAt === undefined ? standing('handed off', 'subtle', 1) : standing('in review', 'accent', 1)
 }

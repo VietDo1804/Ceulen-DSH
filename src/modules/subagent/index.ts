@@ -16,7 +16,7 @@ import { displayPath, settingsPath } from '../../core/paths.js'
 import { logLine } from '../../core/log.js'
 import { describeRoute, resolveRole, roleByName, roleNames, REVIEWER_SCHEMA, ROLES, type RoleDefinition } from './roles.js'
 import { contractBlock, parseTypedReply, type SchemaNode } from './schema.js'
-import { installOrchestrator, type Orchestration } from './orchestrator.js'
+import { installOrchestrator, type Orchestration, type TeamCall } from './orchestrator.js'
 import { installNudges } from './nudge.js'
 import { HARD_READ_ONLY, installReadOnlyRoles, READ_ONLY_NOTE } from './readonly.js'
 import { runInHerdr, type HerdrPermission, type HerdrRoute } from './herdr.js'
@@ -45,6 +45,10 @@ interface SubagentRuntimeLike {
   }): Promise<{ readonly childId: unknown }>
   /** The native `send_message`: to a settled continuable child it starts a new turn. */
   sendMessage?(sender: unknown, targetId: string, content: readonly { type: 'text'; text: string }[], options: { signal: AbortSignal }): Promise<unknown>
+  /** The session id behind a name of the caller's tree (`agent-2`, `worker-1`). */
+  resolveName?(caller: unknown, name: string, signal: AbortSignal): Promise<unknown>
+  /** Stop a child's current run under its exact live ancestor; context and inbox stay. */
+  interrupt?(targetSessionId: string, authority: { kind: 'ancestor'; agent: unknown } | { kind: 'user' }): void
 }
 
 const HERDR_HINT = 'This session runs inside a herdr pane: `delegate` with `runner: "herdr"` runs the child as a headless DSH in a visible pane beside this one and returns its final answer when it ends (it blocks this call). Use it only when the user wants to watch the child work; read the herdr skill before driving panes by hand.'
@@ -187,6 +191,32 @@ function delegateTool(service: SubagentRuntimeLike, ctx: PluginContext, herdr: b
         type: 'object',
         description: 'Optional reply schema (subset: type, required, properties, items, enum). Appended to the child prompt; check the reply with validate_schema.',
       },
+      agent: {
+        type: 'string',
+        description: 'Orchestrator mode: the team name of an agent that gets this brief as its next task, with its context intact (worker-1). Omit to start a new agent. If it is busy the brief waits in its queue.',
+      },
+      name: {
+        type: 'string',
+        description: 'Orchestrator mode: a name for the new agent (lower-case letters, digits, hyphens: worker-tax). Default: <role>-<n>.',
+      },
+      mode: {
+        type: 'string',
+        enum: ['queue', 'interrupt'],
+        description: 'Orchestrator mode, for a busy `agent`: queue (default) delivers the brief when it reports; interrupt parks its running task for this one and resumes it afterwards.',
+      },
+      priority: {
+        type: 'string',
+        enum: ['high', 'normal', 'low'],
+        description: 'Orchestrator mode: where a queued brief stands in the queue. Default normal.',
+      },
+      budget: {
+        type: 'number',
+        description: 'Orchestrator mode: tool calls this task may take before the agent is told to wrap up and report.',
+      },
+      isolate: {
+        type: 'boolean',
+        description: 'Orchestrator mode, new worker or tester only: it works in its own copy of the project, so it can write files another agent is writing right now. Its changes are merged into the project when it hands off. Needs a git repository.',
+      },
       ...(herdr ? {
         runner: {
           type: 'string',
@@ -199,8 +229,10 @@ function delegateTool(service: SubagentRuntimeLike, ctx: PluginContext, herdr: b
       type: 'object',
       additionalProperties: false,
       properties: {
-        kind: { type: 'string', enum: ['activation', 'herdr'] },
+        kind: { type: 'string', enum: ['activation', 'herdr', 'assigned', 'queued', 'interrupting', 'message'] },
         subagentId: { type: 'string' },
+        agent: { type: 'string' },
+        note: { type: 'string' },
         pane: { type: 'string' },
         exitCode: { type: 'number' },
         text: { type: 'string' },
@@ -216,7 +248,10 @@ function delegateTool(service: SubagentRuntimeLike, ctx: PluginContext, herdr: b
       const role = typeof (args as { role?: unknown }).role === 'string' ? String((args as { role: string }).role) : 'role'
       if ((value as { kind?: unknown }).kind === 'herdr') return renderHerdr(role, value as Record<string, unknown>)
       const id = typeof (value as { subagentId?: unknown }).subagentId === 'string' ? (value as { subagentId: string }).subagentId : '?'
-      return [{ type: 'text', text: `started ${role} subagent ${id}` }]
+      const out = value as { kind?: unknown; agent?: unknown; note?: unknown }
+      const named = typeof out.agent === 'string' ? out.agent : undefined
+      if (out.kind !== 'activation' && named !== undefined) return [{ type: 'text', text: typeof out.note === 'string' ? out.note : `${String(out.kind)}: ${named}` }]
+      return [{ type: 'text', text: named === undefined ? `started ${role} subagent ${id}` : `started ${role} agent ${named} (${id}). Address it as "${named}".` }]
     },
     concurrencySafe: true,
     async execute(args, exec) {
@@ -235,50 +270,82 @@ function delegateTool(service: SubagentRuntimeLike, ctx: PluginContext, herdr: b
         logLine('subagent', `role ${role.name} unresolved entries: ${resolution.unresolved.join(', ')}`)
       }
 
-      const schema = asSchema(input.schema) ?? (role.name === 'reviewer' ? REVIEWER_SCHEMA : undefined)
+      const given = asSchema(input.schema)
+      const schemaFor = (name: string): SchemaNode | undefined => given ?? (name === 'reviewer' ? REVIEWER_SCHEMA : undefined)
+      /** Start a native child of `as` on a finished brief; `teamName` is its name in the lead's tree. */
+      const start = async (as: RoleDefinition, briefed: string, teamName?: string, ownCwd?: string): Promise<string> => {
+        const route = resolveRole(as.name, settings.subagent)
+        if (route === undefined) throw new Error(`role ${as.name} is not configured`)
+        const request: Record<string, unknown> = {
+          prompt: [{ type: 'text', text: composePrompt(as, briefed, inheritedPolicy(settings, cwdOf(exec)), schemaFor(as.name)) }],
+          parent: agent,
+          signal: exec.signal,
+        }
+        const preset = settings.subagent.presets[as.name]
+        if (preset !== undefined) request.agentPreset = preset
+        if (ownCwd !== undefined) request.cwd = ownCwd
+        else if (typeof input.cwd === 'string' && input.cwd.trim().length > 0) request.cwd = input.cwd.trim()
+        const maxDepth = typeof service.resolveMaxDepth === 'function' ? service.resolveMaxDepth() : undefined
+        if (maxDepth !== undefined) request.maxDepth = maxDepth
+        if (route.route !== undefined) {
+          request.agentOptions = {
+            provider: route.route.provider,
+            model: route.route.model,
+            reasoningEffort: route.thinking,
+          }
+        }
+        if (teamName !== undefined) request.name = teamName
+
+        // DSH 0.2.2-rc.5 reads prompt, parent and the rest from the spec itself;
+        // earlier cores read them from `request`. Sent only as `request`, every
+        // delegation failed on rc.5 with "Cannot read properties of undefined
+        // (reading 'id')" at the parent check, so both shapes go out.
+        const activation = await service.startActivation({
+          ...request,
+          provider: 'spawn',
+          label: labelFor(input, as),
+          request,
+          signal: exec.signal,
+          delivery: 'parent',
+        })
+        const subagentId = String(activation.childId)
+        logLine('subagent', `started ${as.name} ${teamName === undefined ? '' : `${teamName} `}${subagentId} via ${describeRoute(route)}`)
+        return subagentId
+      }
+
+      // Team-lead mode: the brief is checked, admitted against the plan, and
+      // routed to a new agent, an agent of the team, its queue, or an interrupt.
+      if (orchestration.active(agent) && input.runner !== 'herdr') {
+        const call: TeamCall = {
+          role: role.name,
+          task,
+          label: labelFor(input, role),
+          ...(typeof input.agent === 'string' && input.agent.trim() !== '' ? { agent: input.agent.trim() } : {}),
+          ...(typeof input.name === 'string' && input.name.trim() !== '' ? { name: input.name.trim() } : {}),
+          ...(input.mode === 'interrupt' || input.mode === 'queue' ? { mode: input.mode } : {}),
+          ...(input.priority === 'high' || input.priority === 'low' || input.priority === 'normal' ? { priority: input.priority } : {}),
+          ...(typeof input.budget === 'number' && Number.isFinite(input.budget) && input.budget >= 1 ? { budget: Math.floor(input.budget) } : {}),
+          ...(input.isolate === true ? { isolate: true } : {}),
+          typed: name => schemaFor(name) !== undefined,
+          start: (name, teamName, briefed, ownCwd) => start(roleByName(name) ?? role, briefed, teamName, ownCwd),
+        }
+        if (call.isolate === true && typeof input.cwd === 'string' && input.cwd.trim().length > 0) throw new Error('`isolate` and `cwd` cannot be combined: the copy takes the place of your working directory.')
+        return orchestration.dispatch(agent, call, exec)
+      }
+      if (typeof input.agent === 'string' && input.agent.trim() !== '') throw new Error('`agent` gives a brief to an agent of an orchestrator team, and this session is not in that mode (/orchestrator on). Leave it out to start a child.')
+
+      const schema = schemaFor(role.name)
       // In team-lead mode the task must be a full brief; it gains the handoff block.
       const briefed = orchestration.brief(agent, task, schema !== undefined)
       // ... and a worker or tester waits for the user's approval of the plan it belongs to.
       await orchestration.admit(agent, role.name, task, exec)
-      const prompt = composePrompt(role, briefed, inheritedPolicy(settings, cwdOf(exec)), schema)
       if (input.runner === 'herdr') {
+        const prompt = composePrompt(role, briefed, inheritedPolicy(settings, cwdOf(exec)), schema)
         const cwd = typeof input.cwd === 'string' && input.cwd.trim().length > 0 ? resolve(cwdOf(exec), input.cwd.trim()) : cwdOf(exec)
         const permission: HerdrPermission = READ_ONLY_ROLES.has(role.name) || planActive(ctx, agent) ? 'read-only' : 'workspace-write'
         return runInHerdr({ role: role.name, label: labelFor(input, role), prompt, cwd, route: herdrRoute(resolution, agent), permission, signal: exec.signal })
       }
-      const request: Record<string, unknown> = {
-        prompt: [{ type: 'text', text: prompt }],
-        parent: agent,
-        signal: exec.signal,
-      }
-      const preset = settings.subagent.presets[role.name]
-      if (preset !== undefined) request.agentPreset = preset
-      if (typeof input.cwd === 'string' && input.cwd.trim().length > 0) request.cwd = input.cwd.trim()
-      const maxDepth = typeof service.resolveMaxDepth === 'function' ? service.resolveMaxDepth() : undefined
-      if (maxDepth !== undefined) request.maxDepth = maxDepth
-      if (resolution.route !== undefined) {
-        request.agentOptions = {
-          provider: resolution.route.provider,
-          model: resolution.route.model,
-          reasoningEffort: resolution.thinking,
-        }
-      }
-
-      // DSH 0.2.2-rc.5 reads prompt, parent and the rest from the spec itself;
-      // earlier cores read them from `request`. Sent only as `request`, every
-      // delegation failed on rc.5 with "Cannot read properties of undefined
-      // (reading 'id')" at the parent check, so both shapes go out.
-      const activation = await service.startActivation({
-        ...request,
-        provider: 'spawn',
-        label: labelFor(input, role),
-        request,
-        signal: exec.signal,
-        delivery: 'parent',
-      })
-      const subagentId = String(activation.childId)
-      orchestration.record(agent, subagentId, role.name, labelFor(input, role), task)
-      logLine('subagent', `started ${role.name} ${subagentId} via ${describeRoute(resolution)}`)
+      const subagentId = await start(role, briefed)
       return { kind: 'activation', subagentId }
     },
   })
@@ -314,6 +381,15 @@ export function apply(ctx: PluginContext): void {
     resume(lead, childId, text) {
       if (typeof runtime?.sendMessage !== 'function') return Promise.reject(new Error('this host cannot message a child'))
       return runtime.sendMessage(lead, childId, [{ type: 'text', text }], { signal: new AbortController().signal })
+    },
+    async resolve(lead, ref, signal) {
+      if (typeof runtime?.resolveName !== 'function') return undefined
+      const id = await runtime.resolveName(lead, ref, signal ?? new AbortController().signal)
+      return id === undefined || id === null ? undefined : String(id)
+    },
+    interrupt(lead, childId) {
+      if (typeof runtime?.interrupt !== 'function') throw new Error('this host cannot interrupt a child')
+      runtime.interrupt(childId, { kind: 'ancestor', agent: lead })
     },
     routes() {
       const settings = loadSettingsSync()

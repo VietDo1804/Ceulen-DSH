@@ -12,6 +12,7 @@
  * confidence: a Scope with no recognisable path is not judged, and a report
  * without a CHANGED line is named as such rather than assumed clean.
  */
+import { existsSync } from 'node:fs'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
 
 export interface ScopeRule {
@@ -149,6 +150,64 @@ export function inScope(path: string, rule: ScopeRule): boolean {
   return rule.allow.some(pattern => matches(path, pattern))
 }
 
+/** The fixed part of a path or glob: `src/a` for `src/a/**`, `` for `*.md`. */
+const literal = (pattern: string): string => {
+  const star = pattern.indexOf('*')
+  const head = star < 0 ? pattern : pattern.slice(0, star)
+  return (star < 0 ? head : head.slice(0, head.lastIndexOf('/') + 1)).replace(/\/+$/, '')
+}
+
+const under = (path: string, dir: string): boolean => dir === '' || path === dir || path.startsWith(`${dir}/`)
+
+/**
+ * A token that names a path beyond doubt: it has an extension, a glob or a
+ * trailing slash, or it exists. `parseScope` takes any word with a slash for a
+ * path, which is right for a notice and wrong for a refusal: a brief that said
+ * "Read/write only src/shipping.js; read the plan/contract" was refused as
+ * writing `Read/write` and `plan/contract` (2026-12-01).
+ */
+const certain = (pattern: string, cwd: string | undefined): boolean =>
+  pattern.includes('*') || pattern.endsWith('/') || /\.[A-Za-z]\w{0,7}$/.test(pattern) || /^\.[\w-]+/.test(pattern) || BARE_FILES.test(pattern)
+  || (cwd !== undefined && existsSync(resolve(cwd, pattern)))
+
+/** The part of a scope that can be acted on: only what is certainly a path. */
+export function firm(rule: ScopeRule, cwd?: string): ScopeRule {
+  return { readOnly: rule.readOnly, allow: rule.allow.filter(pattern => certain(pattern, cwd)), deny: rule.deny.filter(pattern => certain(pattern, cwd)) }
+}
+
+/**
+ * Paths of `inner` that `outer` does not cover: a follow-up may write only
+ * where its plan task may. A glob is judged by its fixed part. Words that only
+ * look like paths are left out on both sides, and a scope with no certain
+ * path in it is not judged.
+ */
+export function outside(inner: ScopeRule, outer: ScopeRule, cwd?: string): string[] {
+  if (inner.readOnly) return []
+  const [mine, theirs] = [firm(inner, cwd), firm(outer, cwd)]
+  if (theirs.allow.length === 0) return []
+  return mine.allow.filter(pattern => {
+    const fixed = literal(pattern)
+    return fixed === '' ? !theirs.allow.some(allowed => literal(allowed) === '') : !inScope(fixed, theirs)
+  })
+}
+
+/** Two write scopes that can name the same file: two writers there must not run at once. */
+export function scopesOverlap(first: ScopeRule | undefined, second: ScopeRule | undefined, cwd?: string): boolean {
+  if (first === undefined || second === undefined || first.readOnly || second.readOnly) return false
+  const [a, b] = [firm(first, cwd), firm(second, cwd)]
+  const free = (rule: ScopeRule, path: string): boolean => path !== '' && rule.deny.some(pattern => matches(path, pattern))
+  return a.allow.some(left => b.allow.some(right => {
+    const [x, y] = [literal(left), literal(right)]
+    // A bare glob (`*.md`) names files anywhere: it meets every other scope but one for another extension.
+    if (x === '' || y === '') {
+      const ext = (pattern: string): string | undefined => /\.[A-Za-z]\w*$/.exec(pattern)?.[0]
+      return ext(left) === undefined || ext(right) === undefined || ext(left) === ext(right)
+    }
+    if (!under(x, y) && !under(y, x)) return false
+    return !free(a, y) && !free(b, x)
+  }))
+}
+
 export interface ScopedChild {
   readonly role: string
   readonly label: string
@@ -157,11 +216,29 @@ export interface ScopedChild {
   readonly changed?: readonly string[]
   /** Every word of that line: see {@link changedWords}. */
   readonly words?: readonly string[]
+  /** The agent's team name. */
+  readonly name?: string
+  /** The handoff status, and whether the report had a CHECKS line. */
+  readonly status?: string
+  readonly checks?: boolean
 }
 
 const LIST_CAP = 8
 const list = (paths: readonly string[]): string => paths.length <= LIST_CAP ? paths.join(', ') : `${paths.slice(0, LIST_CAP).join(', ')} (+${paths.length - LIST_CAP} more)`
-const who = (child: ScopedChild): string => `${child.role} · ${child.label}`
+const who = (child: ScopedChild): string => `${child.name ?? child.role} · ${child.label}`
+
+/** Roles whose work is proved by a check that was run. */
+const CHECKED_ROLES = new Set(['worker', 'tester'])
+
+/**
+ * Reports that say `done` and name no check. A lead that got one reran a 45 s
+ * suite itself (2026-12-01); the child still had the numbers.
+ */
+export function checkFindings(children: readonly ScopedChild[]): string[] {
+  return children
+    .filter(child => CHECKED_ROLES.has(child.role) && child.status === 'done' && child.checks !== true)
+    .map(child => `${who(child)} reported STATUS: done with no CHECKS line: ask it for each command and its counts with \`send_message\`; it still has them. Do not rerun the checks yourself`)
+}
 
 /**
  * What the reports of one wave say against their briefs. `cwd` and `base`
@@ -197,7 +274,7 @@ export function unreported(actual: readonly string[], children: readonly ScopedC
 }
 
 export function scopeLines(findings: readonly string[]): string[] {
-  return findings.length === 0 ? [] : ['Scope check (reports against briefs):', ...findings.map(finding => `- ⚠ ${finding}`)]
+  return findings.length === 0 ? [] : ['Report check (reports against briefs):', ...findings.map(finding => `- ⚠ ${finding}`)]
 }
 
 export function treeNotice(paths: readonly string[], silent: readonly ScopedChild[]): string {

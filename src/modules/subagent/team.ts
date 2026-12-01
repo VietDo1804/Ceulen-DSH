@@ -7,19 +7,75 @@
  */
 import { parseTodos, type TodoItem } from '../todoview/index.js'
 import { changedWords, parseChanged, parseScope, type ScopeRule } from './scope.js'
+import type { TeamCopy } from './isolate.js'
 
-/** What the lead decided about one activation after its wave's checkpoint. */
-export type Decision = 'accepted' | 'corrected' | 'taken over'
+/**
+ * What the lead decided about one run after its wave's checkpoint. `followed up`:
+ * the same agent got a follow-up task (T3.f1) on this work.
+ */
+export type Decision = 'accepted' | 'corrected' | 'taken over' | 'followed up'
 
-/** One run of a child inside a wave: its first brief, or a correction. */
+/** What a child said about one run, read from its handoff report. */
+export interface TeamReport {
+  status?: 'done' | 'partial' | 'blocked'
+  blocker?: string
+  changed?: readonly string[]
+  changedWords?: readonly string[]
+  /** The report has a CHECKS line. */
+  checks?: boolean
+}
+
+/** One run of an agent inside a wave: a brief, or a correction. */
 export interface TeamEntry {
   readonly childId: string
   kind: 'brief' | 'fix'
-  /** `running`, or the stop reason of this activation. */
+  /** `running`, `paused` (interrupted for another task, to be resumed), or the stop reason of this run. */
   state: string
   readonly startedAt: number
   endedAt?: number
   decision?: Decision
+  /**
+   * The lead moved on without deciding on this run. It is neither accepted nor
+   * waiting for review any more: it reads `not reviewed` until the board marks
+   * its task done.
+   */
+  passed?: boolean
+  /** The brief and label of this run; an agent can have several. */
+  brief?: TeamBrief
+  label?: string
+  /** What the agent reported for this run, kept when its next task starts. */
+  report?: TeamReport
+}
+
+/** Work that waits: for its agent to finish, for a free slot, or for a writer in the same files. */
+export interface TeamQueued {
+  readonly id: string
+  /** The agent it is for; undefined for an agent that does not exist yet. */
+  readonly childId?: string
+  readonly name: string
+  readonly role: string
+  readonly label: string
+  readonly task?: string
+  readonly priority: Priority
+  readonly queuedAt: number
+  readonly reason: 'busy' | 'pool' | 'overlap'
+  /** The agent whose running work it waits behind, when that is another one. */
+  readonly behind?: string
+}
+
+export type Priority = 'high' | 'normal' | 'low'
+
+/** A message the harness delivered to an agent, and how far it got. */
+export interface TeamMessage {
+  readonly id: string
+  readonly childId: string
+  readonly task?: string
+  readonly kind: 'task' | 'fix' | 'answer' | 'resume' | 'notice'
+  readonly text: string
+  readonly at: number
+  /** `accepted` by the agent's inbox, `delivered` into a step, `acted` once the agent did something after it. */
+  state: 'accepted' | 'delivered' | 'acted'
+  deliveredAt?: number
 }
 
 /** Children dispatched or resumed between two checkpoints. */
@@ -65,8 +121,13 @@ export interface TeamBrief {
 export interface TeamChild {
   readonly id: string
   readonly role: string
-  readonly label: string
-  readonly brief: TeamBrief
+  /** Its name in the team (`worker-1`): what the lead addresses it by. */
+  readonly name?: string
+  /** Label and brief of the task it has now, or had last. */
+  label: string
+  brief: TeamBrief
+  /** How many briefs it has had. */
+  tasks: number
   corrections: number
   /** The lead's last message to it: a correction to settled work, or an answer mid-run. */
   note?: { readonly kind: 'fix' | 'answer'; readonly text: string }
@@ -74,11 +135,29 @@ export interface TeamChild {
   status?: 'done' | 'partial' | 'blocked'
   blocker?: string
   /** The write scope its brief named, when it names paths or says read-only. */
-  readonly scopeRule?: ScopeRule
+  scopeRule?: ScopeRule
   /** The files its last report lists under CHANGED; undefined while no report has that line. */
   changed?: readonly string[]
   /** Every word of that CHANGED line, for files with a bare name. */
   changedWords?: readonly string[]
+  /** Its last report has a CHECKS line. */
+  checks?: boolean
+  /** Prompt tokens of its last request, and its model's window. */
+  context?: number
+  contextWindow?: number
+  /** When its session last showed an event. */
+  activeAt?: number
+  /** Tool calls in the run it is on, and the cap its brief set. */
+  calls: number
+  budget?: number
+  /** It was told that it is past that cap. */
+  budgetTold?: boolean
+  /** The lead was told that it has gone quiet, for the run it is on. */
+  stallTold?: boolean
+  /** Times its history was compacted before a new task. */
+  compactions: number
+  /** It works in a copy of the project of its own; its changes are merged in at each handoff. */
+  copy?: TeamCopy
 }
 
 export interface TeamState {
@@ -110,6 +189,10 @@ export interface TeamState {
   takeovers: number
   /** Files the lead took over, as it named them. */
   readonly takenOver: string[]
+  /** Work waiting for an agent, a slot or a file area, in delivery order. */
+  readonly queue: TeamQueued[]
+  /** The last messages the harness delivered for the lead. */
+  readonly messages: TeamMessage[]
 }
 
 /** One child of a settled wave, as the checkpoint notice needs it. */
@@ -122,6 +205,12 @@ export interface CheckpointRow {
   readonly scope?: ScopeRule
   readonly changed?: readonly string[]
   readonly words?: readonly string[]
+  /** The agent's team name, and the plan task of this run. */
+  readonly name?: string
+  readonly task?: string
+  /** The handoff status of this run, and whether its report had a CHECKS line. */
+  readonly status?: TeamReport['status']
+  readonly checks?: boolean
 }
 
 export type TeamPhase = 'plan' | 'contract' | 'dispatch' | 'review' | 'done'
@@ -149,10 +238,18 @@ function field(pattern: RegExp, text: string): string | undefined {
   return firstLine(match[1] ?? '') ?? firstLine(text.slice(match.index + match[0].length))
 }
 
-/** Plan task ids named on a brief's `Plan:` line. */
+/** A plan task id, or a follow-up on one: T3, T3.f1. */
+const TASK_ID = /\bT\d+(?:\.f\d+)?\b/g
+
+/** The plan task a follow-up belongs to: T3 for T3.f1. */
+export const baseTask = (id: string): string => id.replace(/\.f\d+$/, '')
+
+export const isFollowUp = (id: string): boolean => /\.f\d+$/.test(id)
+
+/** Plan task ids named on a brief's `Plan:` line; a follow-up keeps its own id (T3.f1). */
 export function briefTasks(task: string): string[] {
   const match = PLAN.exec(task)
-  return match === null ? [] : [...new Set((match[1] ?? '').match(/\bT\d+\b/g) ?? [])]
+  return match === null ? [] : [...new Set((match[1] ?? '').match(TASK_ID) ?? [])]
 }
 
 export function parseBrief(task: string): TeamBrief {
@@ -168,13 +265,32 @@ export function parseBrief(task: string): TeamBrief {
   }
 }
 
-/** STATUS and BLOCKERS of a handoff report; the last STATUS line wins. */
+const JSON_STATUS = /"status"\s*:\s*"(done|partial|blocked)"/gi
+const JSON_BLOCKERS = /"blockers?"\s*:\s*"((?:[^"\\]|\\.)*)"/i
+const JSON_CHANGED = /"changed"\s*:\s*\[([^\]]*)\]/gi
+const CHECKS = /^[\s>*#-]*(?:\*\*|__)?CHECKS(?:\*\*|__)?\s*:|"checks"\s*:/im
+const NO_BLOCKER = /^(?:none\b|no\b|n\/a|[-—]\s*$)/i
+
+/**
+ * STATUS and BLOCKERS of a handoff report; the last STATUS line wins. A typed
+ * reply (one JSON object) carries the same under `status` and `blockers`.
+ */
 export function parseReport(text: string): { status?: TeamChild['status']; blocker?: string } {
   let status: TeamChild['status']
   for (const match of text.matchAll(STATUS)) status = match[1]!.toLowerCase() as TeamChild['status']
-  const raw = field(BLOCKERS, text)
-  const blocker = raw === undefined || /^(?:none\b|no\b|n\/a|[-—]\s*$)/i.test(raw) ? undefined : raw
+  if (status === undefined) for (const match of text.matchAll(JSON_STATUS)) status = match[1]!.toLowerCase() as TeamChild['status']
+  const typed = JSON_BLOCKERS.exec(text)?.[1]?.replace(/\\(.)/g, '$1').trim()
+  const raw = field(BLOCKERS, text) ?? (typed === undefined || typed === '' ? undefined : firstLine(typed))
+  const blocker = raw === undefined || NO_BLOCKER.test(raw) ? undefined : raw
   return { ...(status === undefined ? {} : { status }), ...(blocker === undefined ? {} : { blocker }) }
+}
+
+/** The files a typed reply lists under `"changed"`; undefined when it has no such key. */
+export function typedChanged(text: string): string[] | undefined {
+  let last: RegExpExecArray | undefined
+  for (const match of text.matchAll(JSON_CHANGED)) last = match
+  if (last === undefined) return undefined
+  return [...new Set([...(last[1] ?? '').matchAll(/"((?:[^"\\]|\\.)*)"/g)].map(match => match[1]!.trim()).filter(path => path !== ''))]
 }
 
 const openWave = (state: TeamState): TeamWave | undefined => {
@@ -182,22 +298,75 @@ const openWave = (state: TeamState): TeamWave | undefined => {
   return last === undefined || last.settledAt !== undefined ? undefined : last
 }
 
+/**
+ * The run an agent is on: its running one, else its newest. An agent that was
+ * interrupted for another task has a paused run behind the running one.
+ */
 const lastEntry = (state: TeamState, childId: string): TeamEntry | undefined => {
+  let newest: TeamEntry | undefined
   for (let wave = state.waves.length - 1; wave >= 0; wave--) {
     const entries = state.waves[wave]!.entries
-    for (let index = entries.length - 1; index >= 0; index--) if (entries[index]!.childId === childId) return entries[index]
+    for (let index = entries.length - 1; index >= 0; index--) {
+      const entry = entries[index]!
+      if (entry.childId !== childId) continue
+      if (entry.state === 'running') return entry
+      newest ??= entry
+    }
+  }
+  return newest
+}
+
+const pausedEntry = (state: TeamState, childId: string): TeamEntry | undefined => {
+  for (let wave = state.waves.length - 1; wave >= 0; wave--) {
+    const entries = state.waves[wave]!.entries
+    for (let index = entries.length - 1; index >= 0; index--) if (entries[index]!.childId === childId && entries[index]!.state === 'paused') return entries[index]
   }
   return undefined
 }
+
+/** The run an agent is on, or was on last. */
+export const currentRun = (state: TeamState, childId: string): TeamEntry | undefined => lastEntry(state, childId)
+
+/** An agent has a run parked behind the one it is on. */
+export const hasParked = (state: TeamState, childId: string): boolean => pausedEntry(state, childId) !== undefined
 
 /** `running`, or the stop reason of the child's latest activation. */
 export const childState = (state: TeamState, childId: string): string => lastEntry(state, childId)?.state ?? 'running'
 
 export const runningEntries = (state: TeamState): TeamEntry[] => state.waves.flatMap(wave => wave.entries.filter(entry => entry.state === 'running'))
 
+/** What the agent said about this run: its own snapshot once the agent has moved on, else the agent's current report. */
+export function reportOf(state: TeamState, entry: TeamEntry): TeamReport {
+  if (entry.report !== undefined) return entry.report
+  const child = state.children.get(entry.childId)
+  return child === undefined ? {} : { status: child.status, blocker: child.blocker, changed: child.changed, changedWords: child.changedWords, checks: child.checks }
+}
+
+/** The plan task of one run, e.g. `T3` or `T3.f1`. */
+export const taskOf = (state: TeamState, entry: TeamEntry): string | undefined => (entry.brief ?? state.children.get(entry.childId)?.brief)?.task
+
 /** Reviewed work the lead has not decided on yet. */
 export const pendingEntries = (state: TeamState, wave: TeamWave): TeamEntry[] => wave.entries
-  .filter(entry => entry.decision === undefined && entry.state === 'completed' && state.children.get(entry.childId)?.status !== 'blocked')
+  .filter(entry => entry.decision === undefined && entry.passed !== true && entry.state === 'completed' && reportOf(state, entry).status !== 'blocked')
+
+/** Finished work the lead went past without a decision. */
+export const unreviewed = (entry: TeamEntry): boolean => entry.decision === undefined && entry.passed === true && entry.state === 'completed'
+
+/** The agent a lead means by a team name or a session id. */
+export function findChild(state: TeamState, ref: string): TeamChild | undefined {
+  const direct = state.children.get(ref)
+  if (direct !== undefined) return direct
+  for (const child of state.children.values()) if (child.name === ref) return child
+  return undefined
+}
+
+/** What the lead calls an agent: its team name, else its session id. */
+export const agentName = (child: Pick<TeamChild, 'id' | 'name'>): string => child.name ?? child.id
+
+const ORDER: Record<Priority, number> = { high: 0, normal: 1, low: 2 }
+
+/** A wave is over when nothing in it runs, nothing is parked, and nothing waits to start. */
+const waveBusy = (state: TeamState, wave: TeamWave): boolean => state.queue.length > 0 || wave.entries.some(entry => entry.state === 'running' || entry.state === 'paused')
 
 /** A reviewed wave from an earlier plan: history, not where the lead is now. */
 export const earlierWave = (state: TeamState, wave: TeamWave): boolean =>
@@ -214,6 +383,14 @@ export function phaseOf(state: TeamState): TeamPhase {
   return state.contract === undefined ? 'contract' : 'dispatch'
 }
 
+/** The saved form of one lead's ledger: plain data, no maps. */
+export interface TeamSnapshot {
+  readonly version: 1
+  readonly state: Omit<TeamState, 'children'> & { readonly children: readonly TeamChild[] }
+}
+
+const MESSAGE_CAP = 40
+
 export class TeamStore {
   private readonly leads = new Map<string, TeamState>()
   private readonly owners = new Map<string, TeamState>()
@@ -222,6 +399,7 @@ export class TeamStore {
   private readonly listeners = new Set<() => void>()
   private latest: string | undefined
   private version = 0
+  private serial = 0
   /** Called when a lead's next wave opens, before its first child is listed. */
   onWaveOpen: ((leadId: string, wave: number) => void) | undefined
 
@@ -268,7 +446,7 @@ export class TeamStore {
     if (state === undefined) {
       state = {
         leadId, ...(route === undefined ? {} : { route }), startedAt: now, busy: false, review: 'none', planRound: 0,
-        children: new Map(), waves: [], checkpoints: 0, corrections: 0, takeovers: 0, takenOver: [],
+        children: new Map(), waves: [], checkpoints: 0, corrections: 0, takeovers: 0, takenOver: [], queue: [], messages: [],
       }
       this.leads.set(leadId, state)
     }
@@ -307,20 +485,80 @@ export class TeamStore {
     this.emit()
   }
 
-  /** Work the lead neither corrected nor took over is accepted once it moves on. */
+  /** The ledger of one lead as plain data, for the board file. */
+  snapshot(leadId: string): TeamSnapshot | undefined {
+    const state = this.leads.get(leadId)
+    if (state === undefined) return undefined
+    return { version: 1, state: { ...state, children: [...state.children.values()] } }
+  }
+
+  /**
+   * Bring a saved ledger back after a restart. Nothing of it is running any
+   * more: a run that was under way reads `interrupted`, queued work is gone
+   * (its names are returned), and an open wave is closed without a checkpoint.
+   */
+  restore(snapshot: TeamSnapshot, now: number): { state: TeamState; interrupted: string[]; dropped: string[] } | undefined {
+    const saved = snapshot?.state
+    if (snapshot?.version !== 1 || saved === undefined || typeof saved.leadId !== 'string' || !Array.isArray(saved.children) || !Array.isArray(saved.waves)) return undefined
+    this.close(saved.leadId)
+    const interrupted: string[] = []
+    const children = new Map<string, TeamChild>()
+    for (const child of saved.children) children.set(child.id, { ...child, calls: child.calls ?? 0, tasks: child.tasks ?? 1, compactions: child.compactions ?? 0, stallTold: false })
+    const waves: TeamWave[] = saved.waves.map(wave => ({
+      ...wave,
+      settledAt: wave.settledAt ?? now,
+      entries: wave.entries.map(entry => {
+        if (entry.state !== 'running' && entry.state !== 'paused') return { ...entry }
+        const child = children.get(entry.childId)
+        if (child !== undefined) interrupted.push(agentName(child))
+        return { ...entry, state: 'interrupted', endedAt: now }
+      }),
+    }))
+    const state: TeamState = {
+      ...saved, busy: false, review: 'none', children, waves,
+      // Nothing is in flight after a restart.
+      takenOver: [...(saved.takenOver ?? [])], queue: [], messages: (saved.messages ?? []).map(message => ({ ...message, state: 'acted' as const })),
+    }
+    this.leads.set(state.leadId, state)
+    for (const id of children.keys()) this.owners.set(id, state)
+    if (state.plan !== undefined) this.planPaths.set(state.leadId, state.plan.path)
+    this.latest = state.leadId
+    this.emit()
+    return { state, interrupted: [...new Set(interrupted)], dropped: (saved.queue ?? []).map(item => `${item.name}${item.task === undefined ? '' : ` ${item.task}`}`) }
+  }
+
+  /**
+   * The lead moved on from a checkpoint. Work that belongs to no plan task
+   * (a scout sent before the plan) is accepted by that. Work on a plan task is
+   * accepted only when the board marks the task done; until then it reads as
+   * not reviewed, which is what happened.
+   */
   private accept(state: TeamState): void {
     for (const wave of state.waves) {
       if (wave.settledAt === undefined) continue
       for (const entry of wave.entries) {
         if (entry.decision !== undefined || entry.state !== 'completed') continue
         // A blocker the lead never answered is not an accepted result.
-        if (state.children.get(entry.childId)?.status === 'blocked') continue
-        entry.decision = 'accepted'
+        if (reportOf(state, entry).status === 'blocked') continue
+        if (taskOf(state, entry) === undefined) entry.decision = 'accepted'
+        else if (!this.boardDone(state, entry)) entry.passed = true
       }
     }
   }
 
-  private enter(state: TeamState, childId: string, kind: TeamEntry['kind'], now: number): void {
+  /** The board marks this run's task done: that is the lead's acceptance. */
+  private boardDone(state: TeamState, entry: TeamEntry): boolean {
+    const tasks = taskOf(state, entry)?.split(' ') ?? []
+    if (tasks.length === 0 || state.board === undefined) return false
+    const done = tasks.every(task => state.board!.some(item => item.status === 'completed' && new RegExp(`\\b${task.replace('.', '\\.')}(?![.\\w])`).test(item.content)))
+    if (done) {
+      entry.decision = 'accepted'
+      delete entry.passed
+    }
+    return done
+  }
+
+  private enter(state: TeamState, childId: string, kind: TeamEntry['kind'], now: number, fresh = false): TeamEntry {
     let wave = openWave(state)
     if (wave === undefined) {
       // Dispatching again is moving on from the last checkpoint.
@@ -334,38 +572,120 @@ export class TeamStore {
         // A listener's failure is not the wave's.
       }
     }
-    const entry = wave.entries.find(item => item.childId === childId)
-    if (entry === undefined) wave.entries.push({ childId, kind, state: 'running', startedAt: now })
-    else if (entry.state !== 'running') {
+    const child = state.children.get(childId)
+    let entry = fresh ? undefined : [...wave.entries].reverse().find(item => item.childId === childId)
+    if (entry === undefined) {
+      entry = { childId, kind, state: 'running', startedAt: now, ...(child === undefined ? {} : { brief: child.brief, label: child.label }) }
+      wave.entries.push(entry)
+    } else if (entry.state !== 'running') {
       // Resumed before its wave's checkpoint: the same row, now a fix.
       entry.kind = kind
       entry.state = 'running'
       entry.endedAt = undefined
       entry.decision = undefined
+      delete entry.passed
+      delete entry.report
     }
+    return entry
   }
 
   /** A new child joins the open wave. `ended` is set when it stopped before its id came back. */
-  dispatch(leadId: string, childId: string, role: string, label: string, task: string, now: number, ended?: string): void {
+  dispatch(leadId: string, childId: string, role: string, label: string, task: string, now: number, ended?: string, extra: { name?: string; budget?: number; copy?: TeamCopy } = {}): void {
     const state = this.leads.get(leadId)
     if (state === undefined) return
     const scopeRule = parseScope(task)
-    state.children.set(childId, { id: childId, role, label, brief: parseBrief(task), corrections: 0, ...(scopeRule === undefined ? {} : { scopeRule }) })
+    state.children.set(childId, {
+      id: childId, role, label, brief: parseBrief(task), tasks: 1, corrections: 0, calls: 0, compactions: 0, activeAt: now,
+      ...(extra.name === undefined ? {} : { name: extra.name }), ...(extra.budget === undefined ? {} : { budget: extra.budget }),
+      ...(scopeRule === undefined ? {} : { scopeRule }), ...(extra.copy === undefined ? {} : { copy: extra.copy }),
+    })
     this.owners.set(childId, state)
     this.enter(state, childId, 'brief', now)
     if (ended !== undefined) this.settle(childId, ended, now)
     else this.emit()
   }
 
+  /**
+   * An agent of the team gets its next task: a new run, with its own brief.
+   * Call it before the brief is delivered, and `retract` if delivery fails.
+   */
+  assign(leadId: string, childId: string, label: string, task: string, now: number, extra: { budget?: number } = {}): boolean {
+    const state = this.leads.get(leadId)
+    const child = state?.children.get(childId)
+    if (state === undefined || child === undefined) return false
+    const last = lastEntry(state, childId)
+    const brief = parseBrief(task)
+    if (last !== undefined) {
+      last.report ??= reportOf(state, last)
+      // A follow-up on work the lead has not decided on is that decision.
+      if (last.decision === undefined && last.state === 'completed' && brief.task !== undefined && isFollowUp(brief.task) && baseTask(brief.task) === baseTask(taskOf(state, last) ?? '')) {
+        last.decision = 'followed up'
+        delete last.passed
+      }
+    }
+    child.label = label
+    child.brief = brief
+    child.scopeRule = parseScope(task)
+    child.tasks += 1
+    child.calls = 0
+    child.budget = extra.budget
+    child.budgetTold = false
+    child.stallTold = false
+    child.activeAt = now
+    child.status = undefined
+    child.blocker = undefined
+    child.note = undefined
+    delete child.changed
+    delete child.changedWords
+    delete child.checks
+    this.enter(state, childId, 'brief', now, true)
+    this.emit()
+    return true
+  }
+
+  /** The brief `assign` announced was not delivered: the agent is back on its last run. */
+  retract(childId: string): void {
+    const state = this.owners.get(childId)
+    const child = state?.children.get(childId)
+    const wave = state === undefined ? undefined : state.waves[state.waves.length - 1]
+    if (state === undefined || child === undefined || wave === undefined) return
+    const index = wave.entries.map(entry => entry.childId === childId && entry.state === 'running').lastIndexOf(true)
+    if (index < 0) return
+    wave.entries.splice(index, 1)
+    if (wave.entries.length === 0 && wave.settledAt === undefined) state.waves.pop()
+    const last = lastEntry(state, childId)
+    if (last !== undefined) {
+      child.label = last.label ?? child.label
+      child.brief = last.brief ?? child.brief
+      child.status = last.report?.status
+      child.blocker = last.report?.blocker
+      child.changed = last.report?.changed
+      child.changedWords = last.report?.changedWords
+      child.checks = last.report?.checks
+    }
+    child.tasks = Math.max(1, child.tasks - 1)
+    this.emit()
+  }
+
   /** A settled child runs again (a `send_message` reached it). */
   resume(childId: string, now: number): boolean {
     const state = this.owners.get(childId)
     if (state === undefined) return false
-    // The run that starts now writes its own report: the last one's CHANGED list is not this wave's.
     const child = state.children.get(childId)
+    // A new task or a parked one announced itself before the host started the run.
+    if (lastEntry(state, childId)?.state === 'running') {
+      if (child !== undefined) child.activeAt = now
+      return true
+    }
+    // The run that starts now writes its own report: the last one's CHANGED list is not this wave's.
     if (child !== undefined) {
       delete child.changed
       delete child.changedWords
+      delete child.checks
+      child.calls = 0
+      child.budgetTold = false
+      child.stallTold = false
+      child.activeAt = now
     }
     this.enter(state, childId, 'fix', now)
     this.emit()
@@ -378,23 +698,70 @@ export class TeamStore {
     if (state === undefined || entry === undefined) return undefined
     entry.state = stop
     entry.endedAt = now
+    entry.report = reportOf(state, { ...entry, report: undefined })
+    // The run is over: whatever was on its way to the agent was taken in, or no longer matters.
+    for (const message of state.messages) if (message.childId === childId && message.state !== 'acted') message.state = 'acted'
     this.emit()
     return state
   }
 
-  /** Close the open wave once nothing in it runs; returns its roster for the notice. */
+  /** An agent was interrupted for another task: its run is parked, not over. */
+  pause(childId: string, now: number): boolean {
+    const state = this.owners.get(childId)
+    const entry = state === undefined ? undefined : lastEntry(state, childId)
+    if (state === undefined || entry === undefined || entry.state !== 'running') return false
+    entry.state = 'paused'
+    entry.endedAt = now
+    entry.report = reportOf(state, { ...entry, report: undefined })
+    this.emit()
+    return true
+  }
+
+  /** The parked run of an agent goes on; returns it so the agent can be told which one. */
+  unpause(childId: string, now: number): TeamEntry | undefined {
+    const state = this.owners.get(childId)
+    const child = state?.children.get(childId)
+    const entry = state === undefined ? undefined : pausedEntry(state, childId)
+    if (state === undefined || child === undefined || entry === undefined) return undefined
+    const last = lastEntry(state, childId)
+    if (last !== undefined && last !== entry) last.report ??= reportOf(state, last)
+    entry.state = 'running'
+    entry.endedAt = undefined
+    delete entry.report
+    child.label = entry.label ?? child.label
+    child.brief = entry.brief ?? child.brief
+    child.status = undefined
+    child.blocker = undefined
+    delete child.changed
+    delete child.changedWords
+    delete child.checks
+    child.stallTold = false
+    child.activeAt = now
+    this.emit()
+    return entry
+  }
+
+  /** Close the open wave once nothing in it runs or waits; returns its roster for the notice. */
   checkpoint(leadId: string, now: number): CheckpointRow[] | undefined {
     const state = this.leads.get(leadId)
     const wave = state === undefined ? undefined : openWave(state)
     if (state === undefined || wave === undefined || wave.entries.length === 0) return undefined
-    if (wave.entries.some(entry => entry.state === 'running')) return undefined
+    if (waveBusy(state, wave)) return undefined
     wave.settledAt = now
     state.checkpoints += 1
     state.review = state.busy ? 'seen' : 'queued'
     this.emit()
     return wave.entries.map(entry => {
       const child = state.children.get(entry.childId)!
-      return { role: child.role, label: child.label, state: entry.state, id: entry.childId, wave: wave.index, ...(child.scopeRule === undefined ? {} : { scope: child.scopeRule }), ...(child.changed === undefined ? {} : { changed: child.changed }), ...(child.changedWords === undefined ? {} : { words: child.changedWords }) }
+      const report = reportOf(state, entry)
+      const task = taskOf(state, entry)
+      return {
+        role: child.role, label: entry.label ?? child.label, state: entry.state, id: entry.childId, wave: wave.index,
+        ...(child.name === undefined ? {} : { name: child.name }), ...(task === undefined ? {} : { task }),
+        ...(child.scopeRule === undefined ? {} : { scope: child.scopeRule }),
+        ...(report.changed === undefined ? {} : { changed: report.changed }), ...(report.changedWords === undefined ? {} : { words: report.changedWords }),
+        ...(report.status === undefined ? {} : { status: report.status }), ...(report.checks === undefined ? {} : { checks: report.checks }),
+      }
     })
   }
 
@@ -419,6 +786,14 @@ export class TeamStore {
     const todos = parseTodos(raw)
     if (state === undefined || todos === undefined) return
     state.board = todos
+    // A row marked done is the lead accepting the work on that task.
+    for (const wave of state.waves) {
+      if (wave.settledAt === undefined) continue
+      for (const entry of wave.entries) {
+        // A follow-up was a step on the way: the row marked done is the lead's last word on the task.
+        if ((entry.decision === undefined || entry.decision === 'followed up') && entry.state === 'completed' && reportOf(state, entry).status !== 'blocked') this.boardDone(state, entry)
+      }
+    }
     this.emit()
   }
 
@@ -435,7 +810,7 @@ export class TeamStore {
     state.busy = busy
     if (busy && state.review === 'queued') state.review = 'seen'
     else if (!busy && state.review === 'seen') {
-      // The turn that had the checkpoint is over: what it left alone is accepted.
+      // The turn that had the checkpoint is over: what it left alone was not decided.
       this.accept(state)
       state.review = 'none'
     }
@@ -443,22 +818,43 @@ export class TeamStore {
   }
 
   /** The lead wrote to a child: a correction when its work had settled, an answer while it runs. */
-  message(leadId: string, childId: string, text: string): void {
+  message(leadId: string, childId: string, text: string): 'fix' | 'answer' | undefined {
     const state = this.leads.get(leadId)
     const child = state?.children.get(childId)
     const entry = state === undefined ? undefined : lastEntry(state, childId)
-    if (state === undefined || child === undefined || entry === undefined) return
-    const line = field(GAP, text) ?? firstLine(text) ?? ''
+    if (state === undefined || child === undefined || entry === undefined) return undefined
+    const line = field(GAP, text) ?? firstLine(text.replace(/^\s*\[[^\]\n]*\]\s*/, '')) ?? ''
     if (entry.state === 'running') {
       child.note = { kind: 'answer', text: line }
-    } else {
-      child.note = { kind: 'fix', text: line }
-      child.corrections += 1
-      state.corrections += 1
-      entry.decision = 'corrected'
-      // The old report described the work that is now being redone.
-      child.status = undefined
-      child.blocker = undefined
+      this.emit()
+      return 'answer'
+    }
+    child.note = { kind: 'fix', text: line }
+    child.corrections += 1
+    state.corrections += 1
+    entry.decision = 'corrected'
+    delete entry.passed
+    // The old report described the work that is now being redone.
+    entry.report ??= reportOf(state, entry)
+    child.status = undefined
+    child.blocker = undefined
+    this.emit()
+    return 'fix'
+  }
+
+  /** A message the lead's tool call announced never reached its agent: take the record back. */
+  revoke(leadId: string, childId: string, messageId: string | undefined, kind: 'fix' | 'answer'): void {
+    const state = this.leads.get(leadId)
+    const child = state?.children.get(childId)
+    if (state === undefined || child === undefined) return
+    const index = messageId === undefined ? -1 : state.messages.findIndex(message => message.id === messageId)
+    if (index >= 0) state.messages.splice(index, 1)
+    child.note = undefined
+    if (kind === 'fix') {
+      child.corrections = Math.max(0, child.corrections - 1)
+      state.corrections = Math.max(0, state.corrections - 1)
+      const entry = lastEntry(state, childId)
+      if (entry?.decision === 'corrected') entry.decision = undefined
     }
     this.emit()
   }
@@ -468,14 +864,113 @@ export class TeamStore {
     const child = this.owners.get(childId)?.children.get(childId)
     if (child === undefined) return
     const { status, blocker } = parseReport(text)
-    const changed = parseChanged(text)
+    const changed = parseChanged(text) ?? typedChanged(text)
     if (changed !== undefined) {
       child.changed = changed
-      child.changedWords = changedWords(text)
+      child.changedWords = parseChanged(text) === undefined ? changed : changedWords(text)
     }
+    if (CHECKS.test(text)) child.checks = true
     if (status === undefined && blocker === undefined) return
     child.status = status ?? child.status
     child.blocker = blocker
+    this.emit()
+  }
+
+  /** The agent's session showed life: a request, a tool call, a message. Silent: the panel has its own clock. */
+  activity(childId: string, now: number, usage: { context?: number; contextWindow?: number; toolCall?: boolean } = {}): TeamChild | undefined {
+    const child = this.owners.get(childId)?.children.get(childId)
+    if (child === undefined) return undefined
+    child.activeAt = now
+    if (usage.context !== undefined) child.context = usage.context
+    if (usage.contextWindow !== undefined) child.contextWindow = usage.contextWindow
+    if (usage.toolCall === true) child.calls += 1
+    return child
+  }
+
+  /** Its history was compacted before a new task: the next request says how full it is now. */
+  compacted(childId: string): void {
+    const child = this.owners.get(childId)?.children.get(childId)
+    if (child === undefined) return
+    child.compactions += 1
+    child.context = undefined
+    this.emit()
+  }
+
+  /** A merge or a refresh changed what the ledger says of an agent's copy. */
+  copied(childId: string): void {
+    if (this.owners.get(childId)?.children.get(childId)?.copy !== undefined) this.emit()
+  }
+
+  /** Work that has to wait joins the queue: by priority, then in the order it came. */
+  enqueue(leadId: string, item: Omit<TeamQueued, 'id'>): TeamQueued | undefined {
+    const state = this.leads.get(leadId)
+    if (state === undefined) return undefined
+    const queued: TeamQueued = { ...item, id: `q${++this.serial}` }
+    const at = state.queue.findIndex(other => ORDER[other.priority] > ORDER[queued.priority])
+    if (at < 0) state.queue.push(queued)
+    else state.queue.splice(at, 0, queued)
+    this.emit()
+    return queued
+  }
+
+  dequeue(leadId: string, id: string): TeamQueued | undefined {
+    const state = this.leads.get(leadId)
+    const index = state?.queue.findIndex(item => item.id === id) ?? -1
+    if (state === undefined || index < 0) return undefined
+    const [item] = state.queue.splice(index, 1)
+    this.emit()
+    return item
+  }
+
+  /** A message the harness handed to an agent's inbox. */
+  sent(leadId: string, message: Omit<TeamMessage, 'state'>): void {
+    const state = this.leads.get(leadId)
+    if (state === undefined) return
+    state.messages.push({ ...message, state: 'accepted' })
+    if (state.messages.length > MESSAGE_CAP) state.messages.splice(0, state.messages.length - MESSAGE_CAP)
+    this.emit()
+  }
+
+  /** A message announced before it was handed over did not get through: it never existed. */
+  unsent(leadId: string, messageId: string): void {
+    const state = this.leads.get(leadId)
+    const index = state?.messages.findIndex(message => message.id === messageId) ?? -1
+    if (state === undefined || index < 0) return
+    state.messages.splice(index, 1)
+    this.emit()
+  }
+
+  /** The agent's inbox went into a step: what was accepted is delivered. */
+  delivered(childId: string, now: number): void {
+    const state = this.owners.get(childId)
+    let changed = false
+    for (const message of state?.messages ?? []) {
+      if (message.childId !== childId || message.state !== 'accepted') continue
+      message.state = 'delivered'
+      message.deliveredAt = now
+      changed = true
+    }
+    if (changed) this.emit()
+  }
+
+  /** The agent did something after its messages were delivered. */
+  acted(childId: string): void {
+    const state = this.owners.get(childId)
+    let changed = false
+    for (const message of state?.messages ?? []) {
+      if (message.childId !== childId || message.state !== 'delivered') continue
+      message.state = 'acted'
+      changed = true
+    }
+    if (changed) this.emit()
+  }
+
+  /** Mark something told once (a stall, a spent budget) so it is not told again. */
+  told(childId: string, what: 'stall' | 'budget'): void {
+    const child = this.owners.get(childId)?.children.get(childId)
+    if (child === undefined) return
+    if (what === 'stall') child.stallTold = true
+    else child.budgetTold = true
     this.emit()
   }
 
@@ -489,10 +984,50 @@ export class TeamStore {
       const scope = child.brief.scope
       if (scope === undefined || !files.some(file => scope.includes(file))) continue
       const entry = lastEntry(state, child.id)
-      if (entry !== undefined && entry.state !== 'running') entry.decision = 'taken over'
+      if (entry !== undefined && entry.state !== 'running') {
+        entry.decision = 'taken over'
+        delete entry.passed
+      }
     }
     this.emit()
   }
+}
+
+export interface TeamLimits {
+  /** A running agent silent for this long has stalled. */
+  readonly stallMs: number
+  /** An accepted message not delivered after this long is a problem. */
+  readonly deliverMs: number
+}
+
+export interface TeamProblem {
+  readonly kind: 'stalled' | 'undelivered' | 'budget' | 'conflict'
+  readonly childId: string
+  readonly text: string
+}
+
+/** What stands in the team's way right now, for the panel and the board. Pure. */
+export function teamProblems(state: TeamState, now: number, limits: TeamLimits): TeamProblem[] {
+  const problems: TeamProblem[] = []
+  const minutes = (ms: number): string => `${Math.max(1, Math.round(ms / 60_000))} min`
+  for (const entry of runningEntries(state)) {
+    const child = state.children.get(entry.childId)
+    if (child === undefined) continue
+    const quiet = now - (child.activeAt ?? entry.startedAt)
+    const task = taskOf(state, entry)
+    if (limits.stallMs > 0 && quiet >= limits.stallMs) problems.push({ kind: 'stalled', childId: child.id, text: `${agentName(child)} has shown no activity for ${minutes(quiet)}${task === undefined ? '' : ` on ${task}`}` })
+    if (child.budget !== undefined && child.calls > child.budget) problems.push({ kind: 'budget', childId: child.id, text: `${agentName(child)} is past its budget${task === undefined ? '' : ` on ${task}`}: ${child.calls} of ${child.budget} tool calls` })
+  }
+  for (const child of state.children.values()) {
+    const open = child.copy?.conflicts ?? []
+    if (open.length > 0) problems.push({ kind: 'conflict', childId: child.id, text: `${agentName(child)} has ${open.length} ${open.length === 1 ? 'file' : 'files'} not merged into the project (${open.slice(0, 3).join(', ')}${open.length > 3 ? ', …' : ''})` })
+  }
+  for (const message of state.messages) {
+    if (message.state !== 'accepted' || limits.deliverMs <= 0 || now - message.at < limits.deliverMs) continue
+    const child = state.children.get(message.childId)
+    problems.push({ kind: 'undelivered', childId: message.childId, text: `a ${message.kind} message to ${child === undefined ? message.childId : agentName(child)}${message.task === undefined ? '' : ` (${message.task})`} was accepted ${minutes(now - message.at)} ago and has not been delivered` })
+  }
+  return problems
 }
 
 /** Shared by the mode (writer) and the Team panel (reader); both live in this bundle. */

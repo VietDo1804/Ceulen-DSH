@@ -12,12 +12,15 @@ turn off.
 
 [All versions](#changelog) · [release pages](https://github.com/VietDo1804/Ceulen-DSH/releases)
 
-### Unreleased (on `main`)
+### 0.2.20 — 2 Dec 2026
 
 | | |
 |---|---|
 | **New: codemode hands pictures to the model** | A `read_image` inside a codemode script now passes the picture itself to the calling model. One script can make an image with `web_image` and look at it, with no second call. [Codemode](#pictures-in-codemode), [Generating images](#generating-images-web_image) |
-| **Changed: the thread style** | The usage band shows the time left in each window (`0% 4h`, `6% 5D`, `14% 21D`) instead of its name. A call's time sits right after the call, not at the far edge. A codemode row folds to the calls the script made, and a click shows its output and script. Run `node scripts/tui-style-patch.mjs apply` again to pick this up. [Optional TUI patches](#optional-tui-patches) |
+| **New: the orchestrator runs an agent team** | Agents have names and keep their context, so the lead gives the next related task to the agent that already knows the code. A brief for a busy agent waits in its queue, a small addition is a follow-up (`T3.f1`) with no plan card, and the team board survives a restart. Two agents that must write the same files at once can: one works in its own copy of the project (`isolate: true`), merged in when it hands off. [Agent team](#agent-team) |
+| **Fixed: corrections the lead sent were never counted** | On DSH 0.2.2-rc.5 a `send_message` correction was not recorded, so corrected work showed as `accepted`. Work is now accepted when its board row is marked done, not when the lead moves on. [Agent team](#agent-team) |
+| **Changed: the Team panel shows the active wave** | Earlier waves fold into one row; a click or Enter opens them. [Team panel](#team-panel) |
+| **Changed: the thread style** | The usage band shows the time left in each window (`0% 4h`, `6% 5D`, `14% 21D`) instead of its name. A call's time sits right after the call, and a subagent's call count and clock right after its task, not at the far edge. A codemode row folds to the calls the script made, and a click shows its output and script. Run `node scripts/tui-style-patch.mjs apply` again to pick this up. [Optional TUI patches](#optional-tui-patches) |
 
 ### 0.2.19 — 30 Nov 2026
 
@@ -31,18 +34,6 @@ Fixes for what 0.2.18 added, found in a review of that release.
 | **Fixed: snapshots that stopped for good** | A git run that passed its time limit left a lock behind, and a repository with no commit inside the project made every snapshot fail. |
 | **Fixed: false notices at team checkpoints** | `app/not-found.tsx` in a Scope was read as an exclusion, and `Dockerfile` or `Makefile` under `CHANGED:` was not counted. |
 | **Fixed: the destructive-command gate** | `grep -rn shred docs` was gated and `rsync --del` was not. |
-
-### 0.2.18 — 30 Nov 2026
-
-| | |
-|---|---|
-| **New: the secret-file guard** | A call that names `.env`, your SSH keys, a saved login or the DSH credential store waits until you allow that file, and lines from those files are taken out of search results. On by default. [Secret files](#secret-files) |
-| **New: `/rewind-files`** | Puts the project files back as they were at an earlier message of the session, with undo. It covers shell commands and subagents too, and leaves your git index, stash and refs alone. [Rewinding files](#rewinding-files) |
-| **New: a scope check at team checkpoints** | The lead is told when a child reports changes outside the `Scope:` of its brief, when two children changed one file, and when the working tree changed in a file no report lists. |
-| **Changed: the destructive-command gate covers more** | Branch and remote deletes, `stash drop`, `find -delete`, `xargs rm`, `rsync --delete`, raw disk writes and container volumes. [Classifier](#classifier-and-the-destructive-command-gate) |
-| **Changed: goals and failed responses** | A goal stops at once on a rejected key, no credit or an unknown model, with the provider's words. A malformed or cut-off response is retried twice. [Goal recovery](#goal-recovery) |
-| **Changed: Brave search without a Brave key** | A profile pinned to Brave searches through DeepSeek's own search instead of failing. |
-| **Fixed: the team board reads a child's final answer** | On DSH 0.2.2-rc.5 a handoff report reached the lead's board only when the child sent it as a message. |
 
 ## Contents
 
@@ -232,7 +223,8 @@ build the result itself.
 | `/orchestrator` or `/orchestrator on` | turn the mode on for the following messages |
 | `/orchestrator status` | the team, the plan and whether you approved it, the contract, the counters |
 | `/orchestrator approve` | approve the current plan where there is no review card (headless) |
-| `/orchestrator off` | leave the mode; running children are not cancelled |
+| `/orchestrator off` | leave the mode; running children are not cancelled, and the team board is kept |
+| `/orchestrator reset` | start a new, empty team board in this session |
 
 How a run goes:
 
@@ -299,8 +291,9 @@ Eight parts of this are enforced by the harness, not left to the prompt:
   scope written in words, with no path in it, is not judged.
 - **Dropped connection.** A child whose reply was cut by the provider
   connection (`WebSocket error`, `fetch failed` and the like) is not settled as
-  failed: it is resumed once with its context intact, and the lead is told to
-  wait for it. A second failure, a usage limit or any other error goes to the
+  failed: it is resumed with its context intact, at most twice per child, and
+  the lead is told to wait for it. A third failure, a usage limit, an
+  overloaded provider, a model that timed out or any other error goes to the
   lead at the checkpoint as before.
 - **Garbled message.** A message between the lead and a child that contains
   terminal control characters is refused at the sender, who is asked to write
@@ -314,7 +307,121 @@ Eight parts of this are enforced by the harness, not left to the prompt:
 The mode is tuned for `gpt-6.2-astra` and `gpt-6.2-sol` as lead and says so on
 any other model; the rules are the same for every lead. It does not change the
 lead's model, permissions or approvals. While it is on, the footer shows
-`Orchestrator`. Restarting the session turns it off.
+`Orchestrator`. Restarting the session turns it off; `/orchestrator on` in the
+same session brings the team board back.
+
+#### Agent team
+
+The children of a lead are a team, not one-off helpers. Each agent has a name
+and keeps its context for the whole run.
+
+| The lead writes | What happens |
+|---|---|
+| `delegate` with `role` | a new agent starts. It is named `<role>-<n>` (`worker-1`), or what the lead passes as `name` (`worker-tax`) |
+| `delegate` with `agent: "worker-1"` | that agent gets the brief as its next task, with everything it learned still in its context |
+| `Plan: T3.f1` in a brief | a **follow-up** on plan task T3. It needs no plan edit and no plan card, and it goes to the agent that did T3 unless the lead names another |
+| `mode: "interrupt"` with `agent` | the agent's running task is parked for the new one. When the new one is reported, the harness puts the agent back on the parked task |
+| `priority: "high"` | a brief that has to wait goes to the front of the queue (`normal` and `low` follow) |
+| `budget: 40` | once the task has taken more than 40 tool calls, the agent is told to wrap up and report |
+| `isolate: true` | a new worker or tester works in **its own copy** of the project, so it can write files another agent is writing right now. Its changes are merged in when it hands off |
+| `send_message` starting with `[T3]` | an answer or a correction for the task the agent is on |
+| `team_board` | the board as a table: agents, runs, the queue and problems. `interrupt: "worker-1"` stops an agent; `cancel: "q2"` takes a queued brief back |
+
+Rules the harness holds:
+
+- **One running task per agent.** A brief for a busy agent waits in its queue
+  and is delivered when the agent reports. The wave's checkpoint waits for
+  queued work too, so the lead reviews the wave once.
+- **Queue by default, interrupt on request.** Nothing interrupts an agent
+  unless the lead writes `mode: "interrupt"` or stops it through
+  `team_board`. Stopping an agent drops the briefs queued for it and says
+  which.
+- **Two writers in one place do not run at once.** A brief whose `Scope:`
+  names files a running agent is writing waits behind that agent. That holds
+  for two briefs sent in the same step too. Only tokens that are certainly
+  paths count (an extension, a glob, a trailing slash, or an existing path).
+- **Unless one has a copy of its own.** With `isolate: true` the new agent
+  works in a copy of the project and waits for nobody:
+  - The copy holds the working tree as it stands, uncommitted work included.
+    It is a small repository of its own under `$DSH_HOME/ceulen/team-copies/`.
+    Nothing is written to your `.git`, your index or your branches.
+  - When the agent hands off, the harness merges its changes into the
+    project file by file. A file both sides changed is merged three-way.
+  - Where both changed the same lines, the project keeps its version. The
+    checkpoint names the file, and the copy gets it with conflict markers on
+    top of the current project. The lead gives that agent a follow-up to
+    resolve it, and the next handoff merges the result.
+  - The agent stays in its copy for the rest of the run. A run that fails
+    merges nothing.
+  - The lead's directory must be in a git repository. Ignored files are not
+    in the copy, except the names in `subagent.team.copyLinks`
+    (`node_modules` by default), which are linked to the project's.
+  - A clean text merge can still be wrong in meaning (a test placed inside
+    another test, for example). Run the checks on the merged project before
+    a review.
+- **No free slot is not an error.** When DSH has no slot for another running
+  agent, the start waits in the queue and runs when a slot frees.
+- **A message names its task.** A lead's `send_message` to an agent starts
+  with the task in brackets. One without a tag is sent back with the tag to
+  use. One about another task is refused: other work is a brief, so it goes
+  through the queue.
+- **A follow-up stays inside its task.** `T3.f1` may write only where the
+  plan lets T3 write. A follow-up that writes elsewhere is refused as a plan
+  change, which is your decision.
+- **Editing an approved plan is held once.** The lead's first edit of a plan
+  you approved is sent back with the two ways to go: a follow-up for a small
+  addition, or the same edit again for a real change, which then comes to you
+  as a **Plan change** card.
+- **Acceptance is a decision.** Work on a plan task reads `accepted` when the
+  lead marks its board row done. Work the lead went past without a word reads
+  `not reviewed`. A correction marks the earlier run `corrected`, and a
+  follow-up marks it `follow-up sent` until the row is done.
+- **Reports carry the numbers.** The handoff report asks for each command
+  with its counts. A `done` report from a worker or tester with no `CHECKS`
+  line is named at the checkpoint, with the advice to ask that agent instead
+  of running the checks again.
+- **A reviewer's typed reply carries the handoff.** Its JSON object also has
+  `status`, `changed`, `checks` and `blockers`, so a blocked review shows as
+  blocked.
+- **Context.** An agent that gets its next task at or above half of its
+  context window is compacted first (`subagent.team.compactAt`). DSH writes
+  the summary; the new brief stays whole, and it carries the harness's record
+  of what that agent did on the team (tasks, status, changed files, the plan
+  and contract paths). This needs an agent preset with a compaction engine.
+  DSH's own presets (`standard`, `ptc`, `minimal`) all have one.
+- **Problems reach the lead.** An agent with no activity for
+  `subagent.team.stallMinutes` is reported to the lead once per run. A
+  message that an agent's inbox accepted and no step picked up within
+  `subagent.team.deliverSeconds`, and a task past its `budget`, show under
+  the Team panel's problems and on the board.
+- **The board is on disk.** The team, every report and decision, and your plan
+  approval are saved under `$DSH_HOME/ceulen/team/`, one file per lead
+  session, and removed after 14 days without a change. After a restart,
+  resume the session (`/resume` in the TUI) and run `/orchestrator on`: the
+  board comes back, and the lead is told which runs were cut off and which
+  queued briefs were lost. The agents keep their names and their context.
+
+Two limits to know:
+
+- A parked task loses the step that was running when it was stopped (a test
+  run, for example). The agent is told to do that step again.
+- Peers do not message each other. Everything goes through the lead.
+
+Which DSH preset a role runs on is `subagent.presets`; a role without an
+entry runs on the lead's preset. A fair default is `standard` for every role:
+
+| Role | Preset | Why |
+|---|---|---|
+| worker | `standard` | Edits are direct `edit` and `write` calls, which is what the cheap-model tuning and the harness's guards are built on |
+| tester | `standard` | A `ptc` program stops after 120 s unless the model asks for more (600 s at most). A long test run fits a plain `bash` call better |
+| planner | `standard` | It makes few calls |
+| reviewer | `standard` | `codemode` already lets it read a diff and its files in one call. In one run on the same diff, `ptc` returned the same finding sooner (31 s against 78 s) for about 30% more tokens |
+| scout | `standard` or `ptc` | `ptc` suits a survey that reads many files and returns little. The gain is small when the scout would use `codemode` anyway |
+
+On `ptc` the model sees one tool, `run_code`, and calls the others from
+inside a program. A `budget` counts those inner calls, not the programs.
+The reviewer and the scout stay read-only on `ptc`: the program runs in the
+session's sandbox.
 
 #### Team panel
 
@@ -351,14 +458,23 @@ the lead runs the team:
   `approved`.
 - A wave is everyone dispatched between two checkpoints. A running child shows
   its brief (or the correction it is fixing), its todo, model and context.
-- After the checkpoint each child shows the lead's decision: `accepted`,
-  `corrected`, `lead took over`, or what stands in the way (`blocked` with the
-  child's blocker, `partial`, `failed`, `cancelled`).
+- After the checkpoint each run shows the lead's decision: `accepted`,
+  `corrected`, `follow-up sent`, `lead took over`, `not reviewed`, or what
+  stands in the way (`blocked` with the agent's blocker, `partial`, `failed`,
+  `cancelled`). A run parked for an interrupt shows `paused`.
+- `QUEUE` lists the briefs that wait, in delivery order, with the reason
+  (`agent busy`, `no free slot`, `behind worker-1`).
+- A line starting with `!` is a problem: a stalled agent, an undelivered
+  message, a spent budget.
+- `AGENTS` has one row per agent: its name, what it is on or `idle`, how many
+  tasks it has had, and how full its context is.
 - `NEXT` lists what the lead's board still has pending.
-- Each new plan file starts a new round. Waves of earlier plans fold into one
-  `▸ 13 earlier waves · 4 plans · 3 corrected` row; click it, or press Enter
-  while the panel has focus, to show them all again. A wave still running or
-  waiting for review always shows. The team map counts only the current plan.
+- Only the active wave shows: the one still running or waiting for the
+  lead's review, or the newest one when nothing is active. The waves before it
+  fold into one `▸ 9 earlier waves · 1 corrected` row; click it, or press
+  Enter while the panel has focus, to show them all again.
+- Each new plan file starts a new round. The team map counts only the current
+  plan.
 
 When the panel has room left under those rows, it draws the **team map**: the
 lead, the plan's task list, and one box per role.
@@ -602,6 +718,10 @@ for itself.
 | `subagent.roles` | maps the `fast`, `coder` and `smart` aliases to ordered `provider/model[:effort]` chains; `*` inherits the parent's route |
 | `subagent.models` | overrides one role, for example `"reviewer": "@smart:high"` |
 | `subagent.thinking` | overrides one role's reasoning effort |
+| `subagent.team.compactAt` | share of its context window (default `0.5`) at which an agent is compacted before its next task; `0` turns that off |
+| `subagent.team.stallMinutes` | minutes of silence (default `6`) after which a running agent is reported to the lead; `0` turns that off |
+| `subagent.team.deliverSeconds` | seconds (default `120`) after which an accepted, undelivered message shows as a problem; `0` turns that off |
+| `subagent.team.copyLinks` | ignored paths linked into an agent's own copy of the project (default `["node_modules"]`), relative to the repository top |
 | `subagent.presets` | picks a DSH preset per role, for example `{"scout": "ptc", "worker": "standard"}` |
 
 `/subagent` prints the effective route of every role. Settings are read again
@@ -1402,6 +1522,106 @@ For the stock behaviour, add this to your profile's `cordis.patch.yml`:
 
 Each version has a tarball and checksums on its
 [release page](https://github.com/VietDo1804/Ceulen-DSH/releases), where one exists.
+
+### 0.2.20 — 2 Dec 2026
+
+The orchestrator runs an agent team, codemode can show the model a picture,
+and the thread style reads more easily.
+
+- **New: an agent team in orchestrator mode.** See [Agent team](#agent-team).
+  - Every agent has a name (`worker-1`, or the lead's own choice) that is
+    also its name in DSH's agent tree, so `send_message` uses the same one.
+  - `delegate` takes `agent`, `name`, `mode`, `priority` and `budget`.
+    `agent: "worker-1"` gives an agent of the team its next task with its
+    context intact.
+  - A follow-up (`Plan: T3.f1`) needs no plan edit and no plan card. It may
+    write only inside T3's write scope, and it goes to the agent that did T3.
+  - A brief for a busy agent waits in its queue. `mode: "interrupt"` parks
+    the running task and resumes it afterwards.
+  - A brief that would write the files a running agent is writing waits
+    behind that agent. A start that finds no free slot waits too.
+  - `isolate: true` starts a worker or tester in its own copy of the
+    project, so two agents can write the same files at once. The harness
+    merges the copy in at each handoff and reports a clash on the same lines
+    at the checkpoint.
+  - A new `team_board` tool shows the agents, runs, queue and problems, stops
+    an agent, and takes a queued brief back.
+  - An agent at or above half of its context window is compacted before its
+    next task.
+  - The team board is saved per lead session and comes back with
+    `/orchestrator on` after a restart. `/orchestrator reset` starts a new
+    one.
+  - The Team panel gains `AGENTS`, `QUEUE` and problem rows.
+  - New settings: `subagent.team.compactAt`, `stallMinutes`,
+    `deliverSeconds`, `copyLinks`.
+  - A `budget` counts the calls made inside `run_code` programs for an agent
+    on the `ptc` preset.
+- **Changed: when work counts as accepted.** Work on a plan task is
+  `accepted` when the lead marks its board row done. Before, moving on to the
+  next wave accepted everything the lead had not touched.
+- **Changed: a lead's message names its task.** `send_message` to an agent
+  starts with `[T3]`. A message about another task is refused and pointed to
+  `delegate`.
+- **Changed: the first edit of an approved plan is held once**, with the
+  follow-up as the way that needs no card.
+- **Changed: the handoff report asks for each check's command and counts.** A
+  `done` report without a `CHECKS` line is named at the checkpoint.
+- **Changed: resuming after a dropped connection.** A child is resumed at
+  most twice in a run. An overloaded provider and a model that timed out are
+  no longer treated as a dropped connection.
+- **Fixed: corrections were not recorded on DSH 0.2.2-rc.5.** The mode read
+  `agent_id` from `send_message`, and that core sends `agent`. Corrections
+  stayed at 0 and corrected work showed as `accepted`.
+- **Fixed: late team notices could go unread.** The notice about files no
+  report lists, the notice that a child was resumed, and a checkpoint after a
+  failed resume now start a turn of the lead. Before, they waited in its
+  inbox for something else to wake it.
+- **Fixed: a reviewer's blocker did not show.** A typed reply had no place
+  for the handoff status.
+
+- **New: codemode passes pictures to the model.** A successful `read_image`
+  inside a codemode script now carries its picture on the script's result,
+  so one script can make an image with `web_image` and look at it.
+  - Several pictures attach in the order they were read, up to the
+    deployment's per-message image count and size limits. A note names
+    anything left out.
+  - A picture already read survives a later script error.
+  - Other capture tools (`web_screenshot`, `web_interact`, `ux_audit`) still
+    return no picture through codemode.
+  - The route's model must accept image input. A text-only model gets
+    `IMAGE_UNSUPPORTED_MODEL`.
+- **New: a guide to `web_image`.** It covers:
+  - the order of the `auto` chain (Gemini web, ChatGPT, Z.AI, a custom
+    endpoint) and what each provider needs;
+  - the arguments and the result lines;
+  - how to let the model see the files;
+  - the rate limits.
+- **Changed: the usage band in the `thread` and `skins` styles.**
+  - Each meter shows the time left in its window (`0% 4h`, `6% 5D`,
+    `14% 21D`, minutes as `30m`) instead of the window's name.
+  - The name stays as the fallback when the provider gives no reset time.
+  - This works the same for OpenCode Go, Codex, Z.AI and Command Code.
+- **Changed: a call row in the `thread` style.** The call's time sits right
+  after the call instead of at the far edge of a wide terminal. A long call
+  still truncates with the time in view.
+- **Changed: a subagent row in the `thread` style.** Its call count and
+  clock (`3 calls · 1m 31s`) follow the task the same way. At the far edge
+  they were cut off when a side panel was open.
+- **Changed: a codemode row in the `thread` style.**
+  - A finished script folds to the calls it made (`✓ read {…} 61ms`).
+  - A failed script also shows its status and error.
+  - A click shows the output and the script.
+  - The calls come from the full result, so a fourth call is no longer
+    dropped by the TUI's three-line cap on folded cards.
+- **Changed: the Team panel shows only the active wave.** The wave still
+  running or in review shows, or the newest one when the team is done. Every
+  earlier wave folds into one row (`▸ 9 earlier waves · 1 corrected`), which
+  a click or Enter opens. Before, only the waves of earlier plans folded, so
+  a long run pushed the team map off the panel.
+- **Fixed: updating the `style` patch.** A TUI patched by an older
+  ceulen-dsh refused both `apply` and `revert` once the style files changed.
+  `apply` now refreshes them in place, and `revert` restores the stock files
+  as before. Run `node scripts/tui-style-patch.mjs apply` once after updating.
 
 ### 0.2.19 — 30 Nov 2026
 

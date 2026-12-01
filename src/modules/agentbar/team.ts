@@ -5,8 +5,9 @@
  * lead decided at the checkpoint. It reads the mode's own ledger, plus the
  * agent store for a running child's model, todo and context.
  */
-import { earlierWave, pendingEntries, phaseOf, runningEntries, type TeamChild, type TeamEntry, type TeamPhase, type TeamState, type TeamStore, type TeamWave } from '../subagent/team.js'
+import { agentName, childState, hasParked, pendingEntries, phaseOf, reportOf, runningEntries, teamProblems, unreviewed, type TeamChild, type TeamEntry, type TeamLimits, type TeamPhase, type TeamState, type TeamStore, type TeamWave } from '../subagent/team.js'
 import { logLine } from '../../core/log.js'
+import { loadSettingsSync } from '../../core/settings.js'
 import { duration, type AgentRow, type AgentStore } from './model.js'
 import { bar, usageLine, type PanelRow, type RowSource, type Run } from './panel.js'
 import { teamMap, type MapTier } from './teammap.js'
@@ -26,6 +27,11 @@ const RAIL_CELLS = 46
 /** Below this a brief's Scope and Accept lines would be mostly ellipsis. */
 const BRIEF_CELLS = 36
 const NEXT_ROWS = 3
+/** Queue and problem rows listed before the rest folds into a count. */
+const LIST_ROWS = 4
+
+/** When nothing says otherwise: the defaults of `subagent.team`. */
+export const TEAM_LIMITS: TeamLimits = { stallMs: 6 * 60_000, deliverMs: 120_000 }
 
 /**
  * Card density, raised until the body fits: 0 full briefs; 1 goal and todo
@@ -34,10 +40,12 @@ const NEXT_ROWS = 3
 type Density = 0 | 1 | 2 | 3
 
 const plural = (count: number, word: string): string => `${count} ${word}${count === 1 ? '' : 's'}`
-/** `worker · T2 · Receipt options`: the plan task it carries out, when the brief names one. */
-const nameOf = (child: TeamChild | undefined): string => (child === undefined
-  ? 'subagent'
-  : `${child.role} · ${child.brief.task === undefined ? '' : `${child.brief.task} · `}${child.label}`)
+/** `worker-1 · T2 · Receipt options`: the agent, the plan task of this run when its brief names one, and its label. */
+const nameOf = (child: TeamChild | undefined, entry?: TeamEntry): string => {
+  if (child === undefined) return 'subagent'
+  const task = (entry?.brief ?? child.brief).task
+  return `${child.name ?? child.role} · ${task === undefined ? '' : `${task} · `}${entry?.label ?? child.label}`
+}
 const shortRoute = (route: string | undefined): string | undefined => route?.split('/').pop()
 
 /** A step the lead went past without doing: no approved plan, or no contract. */
@@ -87,17 +95,18 @@ const detail = (label: string, text: string, tone: Run[1] = 'subtle'): PanelRow 
 function runningCard(state: TeamState, entry: TeamEntry, agent: AgentRow | undefined, now: number, width: number, frame: number, density: Density): PanelRow[] {
   const child = state.children.get(entry.childId)
   const rows: PanelRow[] = [{
-    left: [[`${SPIN[frame % SPIN.length]} `, 'accent'], [nameOf(child), 'strong']],
+    left: [[`${SPIN[frame % SPIN.length]} `, 'accent'], [nameOf(child, entry), 'strong']],
     right: [duration(now - entry.startedAt), 'subtle'],
     agent: true,
   }]
   if (density === 3 || child === undefined) return rows
+  const brief = entry.brief ?? child.brief
   // A correction replaces the brief: that is what the child is working on now.
   if (entry.kind === 'fix' && child.note?.kind === 'fix') rows.push(detail('Fix', child.note.text, 'warning'))
   else {
-    if (child.brief.goal !== undefined) rows.push(detail('Goal', child.brief.goal))
-    if (density === 0 && child.brief.scope !== undefined) rows.push(detail('Scope', child.brief.scope))
-    if (density === 0 && child.brief.acceptance !== undefined) rows.push(detail('Accept', child.brief.acceptance))
+    if (brief.goal !== undefined) rows.push(detail('Goal', brief.goal))
+    if (density === 0 && brief.scope !== undefined) rows.push(detail('Scope', brief.scope))
+    if (density === 0 && brief.acceptance !== undefined) rows.push(detail('Accept', brief.acceptance))
     if (density === 0 && child.note?.kind === 'answer') rows.push(detail('Lead', child.note.text, 'accent'))
   }
   if (agent?.todos !== undefined && agent.todos.length > 0) {
@@ -116,24 +125,42 @@ function runningCard(state: TeamState, entry: TeamEntry, agent: AgentRow | undef
 /** One settled activation: the lead's decision, or what stands in its way. */
 function settledRows(state: TeamState, wave: TeamWave, entry: TeamEntry, density: Density): PanelRow[] {
   const child = state.children.get(entry.childId)
-  const row = (mark: Run, outcome: Run): PanelRow => ({ left: [mark, [nameOf(child), 'subtle']], right: outcome, agent: true })
+  const report = reportOf(state, entry)
+  const row = (mark: Run, outcome: Run): PanelRow => ({ left: [mark, [nameOf(child, entry), 'subtle']], right: outcome, agent: true })
+  // Pulled off for another task: it goes on by itself once that one is reported.
+  if (entry.state === 'paused') return [row(['‖ ', 'accent'], ['paused', 'accent'])]
   if (entry.decision === 'accepted') return [row(['✓ ', 'success'], ['accepted', 'subtle'])]
   if (entry.decision === 'corrected') return [row(['↻ ', 'warning'], ['corrected', 'warning'])]
+  if (entry.decision === 'followed up') return [row(['↻ ', 'accent'], ['follow-up sent', 'accent'])]
   if (entry.decision === 'taken over') return [row(['→ ', 'warning'], ['lead took over', 'warning'])]
   if (entry.state === 'aborted') return [row(['◌ ', 'warning'], ['cancelled', 'warning'])]
+  if (entry.state === 'interrupted') return [row(['◌ ', 'warning'], ['cut off by a restart', 'warning'])]
   if (entry.state !== 'completed') return [row(['✗ ', 'error'], ['failed', 'error'])]
-  if (child?.status === 'blocked') {
+  if (report.status === 'blocked') {
     const rows = [row(['! ', 'warning'], ['blocked', 'warning'])]
-    if (density < 3 && child.blocker !== undefined) rows.push(detail('Blocker', child.blocker, 'warning'))
+    if (density < 3 && report.blocker !== undefined) rows.push(detail('Blocker', report.blocker, 'warning'))
     return rows
   }
-  if (child?.status === 'partial') return [row(['◐ ', 'warning'], ['partial', 'warning'])]
+  if (report.status === 'partial') return [row(['◐ ', 'warning'], ['partial', 'warning'])]
+  // The lead went on without a decision: neither accepted nor in review.
+  if (unreviewed(entry)) return [row(['◦ ', 'warning'], ['not reviewed', 'warning'])]
   // Still inside a running wave: handed off, the checkpoint has not fired.
   return [wave.settledAt === undefined ? row(['✓ ', 'subtle'], ['handed off', 'subtle']) : row(['◦ ', 'accent'], ['in review', 'accent'])]
 }
 
-/** A reviewed wave from an earlier plan: folded under one row unless the user opened it. */
-const earlier = earlierWave
+/** A wave the lead is still on: children running, or results it has not decided on. */
+const active = (state: TeamState, wave: TeamWave): boolean => wave.settledAt === undefined || pending(state, wave).length > 0
+
+/**
+ * The waves folded under one row unless the user opened it: every wave but the
+ * active ones. With nothing active the newest wave stays, so the panel still
+ * shows where the team ended.
+ */
+function history(state: TeamState): TeamWave[] {
+  const live = state.waves.some(wave => active(state, wave))
+  const newest = state.waves[state.waves.length - 1]
+  return state.waves.filter(wave => !active(state, wave) && (live || wave !== newest))
+}
 
 /** `▸ 13 earlier waves · 4 plans · 3 corrected`: click or Enter opens them. */
 function earlierRow(waves: readonly TeamWave[], expanded: boolean): PanelRow {
@@ -141,7 +168,8 @@ function earlierRow(waves: readonly TeamWave[], expanded: boolean): PanelRow {
   const corrected = entries.filter(entry => entry.decision === 'corrected').length
   const open = entries.filter(entry => entry.decision === undefined).length
   const plans = new Set(waves.map(wave => wave.plan)).size
-  const left: Run[] = [[expanded ? '▾ ' : '▸ ', 'accent'], [plural(waves.length, 'earlier wave'), 'strong'], [` · ${plural(plans, 'plan')}`, 'subtle']]
+  const left: Run[] = [[expanded ? '▾ ' : '▸ ', 'accent'], [plural(waves.length, 'earlier wave'), 'strong']]
+  if (plans > 1) left.push([` · ${plural(plans, 'plan')}`, 'subtle'])
   if (corrected > 0) left.push([` · ${corrected} corrected`, 'subtle'])
   if (open > 0) left.push([` · ${open} not accepted`, 'warning'])
   return { left, right: [expanded ? 'hide' : 'show', 'accent'], toggle: true }
@@ -154,6 +182,7 @@ function foldedWave(wave: TeamWave): PanelRow {
   const parts = [
     count('accepted') > 0 ? `${count('accepted')} accepted` : undefined,
     count('corrected') > 0 ? `${count('corrected')} corrected` : undefined,
+    count('followed up') > 0 ? `${count('followed up')} followed up` : undefined,
     count('taken over') > 0 ? `${count('taken over')} taken over` : undefined,
     failed > 0 ? `${failed} open` : undefined,
   ].filter(part => part !== undefined)
@@ -161,7 +190,59 @@ function foldedWave(wave: TeamWave): PanelRow {
   return { left: [clean ? ['✓ ', 'success'] : ['◆ ', 'warning'], [`WAVE ${wave.index}`, 'subtle'], [' · ', 'subtle'], [parts.join(' · '), 'subtle']], agent: true }
 }
 
-function layout(state: TeamState, agent: (id: string) => AgentRow | undefined, now: number, width: number, frame: number, density: Density, listNext: boolean, expanded: boolean): PanelRow[] {
+/** How full an agent's context is, from the ledger or the agent store, as `41%`. */
+function contextOf(child: TeamChild, row: AgentRow | undefined): string | undefined {
+  const used = row?.context ?? child.context
+  const window = row?.contextWindow ?? child.contextWindow
+  return used === undefined || window === undefined || window <= 0 ? undefined : `${Math.min(100, Math.round(used / window * 100))}%`
+}
+
+/**
+ * The team as people: one row per agent with what it is on and how full its
+ * context is. An agent keeps its name and context across tasks, so this is
+ * where the lead's choice of who gets the next one shows.
+ */
+function roster(state: TeamState, agent: (id: string) => AgentRow | undefined, density: Density): PanelRow[] {
+  const children = [...state.children.values()]
+  if (children.length === 0) return []
+  const running = children.filter(child => childState(state, child.id) === 'running').length
+  if (density >= 2) return [{ left: [[`${plural(children.length, 'agent')} · ${running} running${state.queue.length === 0 ? '' : ` · ${state.queue.length} queued`}`, 'subtle']] }]
+  const rows: PanelRow[] = [{ left: [['AGENTS', 'strong']] }]
+  for (const child of children) {
+    const status = childState(state, child.id)
+    const busy = status === 'running'
+    const queued = state.queue.filter(item => item.childId === child.id).length
+    const what = [
+      busy ? child.brief.task ?? child.label : status === 'completed' ? 'idle' : status === 'aborted' ? 'stopped' : status,
+      child.tasks > 1 ? `${child.tasks} tasks` : undefined,
+      hasParked(state, child.id) ? '1 parked' : undefined,
+      queued > 0 ? `${queued} queued` : undefined,
+      child.compactions > 0 ? 'compacted' : undefined,
+      child.copy === undefined ? undefined : 'own copy',
+    ].filter(part => part !== undefined).join(' · ')
+    const full = contextOf(child, agent(child.id))
+    rows.push({
+      left: [busy ? ['● ', 'accent'] : ['○ ', 'subtle'], [agentName(child), busy ? 'strong' : undefined], [`  ${what}`, 'subtle']],
+      ...(full === undefined ? {} : { right: [`ctx ${full}`, 'subtle'] as Run }),
+      agent: true,
+    })
+  }
+  return rows
+}
+
+/** Briefs that wait, in the order they will be delivered. */
+function queueRows(state: TeamState): PanelRow[] {
+  if (state.queue.length === 0) return []
+  const rows: PanelRow[] = [{ left: [['QUEUE', 'strong']] }]
+  for (const item of state.queue.slice(0, LIST_ROWS)) {
+    const why = item.reason === 'busy' ? 'agent busy' : item.reason === 'pool' ? 'no free slot' : `behind ${item.behind ?? 'a writer'}`
+    rows.push({ left: [['◷ ', 'accent'], [`${item.name} · ${item.task === undefined ? '' : `${item.task} · `}${item.label}`, undefined]], right: [item.priority === 'normal' ? why : `${item.priority} · ${why}`, 'subtle'] })
+  }
+  if (state.queue.length > LIST_ROWS) rows.push({ left: [['  ', undefined], [`+${state.queue.length - LIST_ROWS} more`, 'subtle']] })
+  return rows
+}
+
+function layout(state: TeamState, agent: (id: string) => AgentRow | undefined, now: number, width: number, frame: number, density: Density, listNext: boolean, expanded: boolean, limits: TeamLimits): PanelRow[] {
   const body: PanelRow[] = [rail(state, width)]
   if (state.plan !== undefined) {
     const stage: Run = state.plan.state === 'approved' ? ['approved', 'success'] : state.plan.state === 'review' ? ['needs you', 'warning'] : state.plan.state === 'advisor' ? ['advisor review', 'accent'] : ['draft', 'subtle']
@@ -183,8 +264,8 @@ function layout(state: TeamState, agent: (id: string) => AgentRow | undefined, n
     body.push({ left: [['  The plan, each brief and each review show here.', 'subtle']] })
   }
   const lastClosed = state.waves.filter(wave => wave.settledAt !== undefined).pop()
-  // Waves of earlier plans fold into one row; work still running or in review always shows.
-  const folded = state.waves.filter(wave => earlier(state, wave))
+  // Only the active wave shows; the earlier ones fold into one row that opens them.
+  const folded = history(state)
   if (folded.length > 0) body.push({ left: [] }, earlierRow(folded, expanded))
   let running = 0
   for (const wave of state.waves) {
@@ -200,6 +281,16 @@ function layout(state: TeamState, agent: (id: string) => AgentRow | undefined, n
       else body.push(...settledRows(state, wave, entry, density))
     }
   }
+  const waiting = queueRows(state)
+  if (waiting.length > 0) body.push({ left: [] }, ...waiting)
+  const problems = teamProblems(state, now, limits)
+  if (problems.length > 0) {
+    body.push({ left: [] })
+    for (const problem of problems.slice(0, LIST_ROWS)) body.push({ left: [['! ', 'warning'], [problem.text, 'warning']] })
+    if (problems.length > LIST_ROWS) body.push({ left: [['  ', undefined], [`+${problems.length - LIST_ROWS} more`, 'warning']] })
+  }
+  const people = state.waves.length === 0 ? [] : roster(state, agent, density)
+  if (people.length > 0) body.push({ left: [] }, ...people)
   const next = phase === 'done' ? [] : (state.board ?? []).filter(item => item.status === 'pending')
   if (listNext && next.length > 0 && state.waves.length > 0) {
     const shown = next.slice(0, density >= 2 ? 1 : NEXT_ROWS)
@@ -222,7 +313,7 @@ function layout(state: TeamState, agent: (id: string) => AgentRow | undefined, n
  * team map's task list shows the same tasks. Pure, so tests pin the layout
  * without a host.
  */
-export function teamRows(state: TeamState | undefined, agent: (id: string) => AgentRow | undefined, now: number, width: number, frame = 0, room = Number.POSITIVE_INFINITY, listNext = true, expanded = false): { header: PanelRow; body: PanelRow[] } {
+export function teamRows(state: TeamState | undefined, agent: (id: string) => AgentRow | undefined, now: number, width: number, frame = 0, room = Number.POSITIVE_INFINITY, listNext = true, expanded = false, limits: TeamLimits = TEAM_LIMITS): { header: PanelRow; body: PanelRow[] } {
   if (state === undefined) {
     return {
       header: { left: [['◆ ', 'subtle'], ['Team', 'strong']] },
@@ -230,8 +321,8 @@ export function teamRows(state: TeamState | undefined, agent: (id: string) => Ag
     }
   }
   const phase = phaseOf(state)
-  const trouble = state.waves.some(wave => wave.entries.some(entry => entry.decision === undefined && entry.state !== 'running'
-    && (entry.state !== 'completed' || state.children.get(entry.childId)?.status === 'blocked')))
+  const trouble = teamProblems(state, now, limits).length > 0 || state.waves.some(wave => wave.entries.some(entry => entry.decision === undefined && entry.state !== 'running' && entry.state !== 'paused'
+    && (entry.state !== 'completed' || reportOf(state, entry).status === 'blocked')))
   const openWaves = state.waves.filter(wave => wave.settledAt === undefined)
   const where = state.plan?.state === 'review' ? 'your approval' : state.plan?.state === 'advisor' ? 'advisor review' : phase === 'done' ? 'done' : phase === 'review' ? 'reviewing' : openWaves.length > 0 ? `wave ${openWaves[0]!.index}` : phase === 'plan' ? 'planning' : 'briefing'
   const model = width >= 34 ? shortRoute(state.route) : undefined
@@ -246,7 +337,7 @@ export function teamRows(state: TeamState | undefined, agent: (id: string) => Ag
   const densities: Density[] = width < BRIEF_CELLS ? [1, 2, 3] : [0, 1, 2, 3]
   let body: PanelRow[] = []
   for (const density of densities) {
-    body = layout(state, agent, now, width, frame, density, listNext, expanded)
+    body = layout(state, agent, now, width, frame, density, listNext, expanded, limits)
     if (body.length <= room) break
   }
   return { header, body }
@@ -259,11 +350,11 @@ export function teamRows(state: TeamState | undefined, agent: (id: string) => Ag
  * `wave N`). It shrinks first (no lead box, then the task list only), and
  * when even that does not fit it is left out and NEXT stays.
  */
-export function teamView(state: TeamState | undefined, agent: (id: string) => AgentRow | undefined, now: number, width: number, frame = 0, room = Number.POSITIVE_INFINITY, expanded = false): { header: PanelRow; body: PanelRow[] } {
-  const full = teamRows(state, agent, now, width, frame, room, true, expanded)
+export function teamView(state: TeamState | undefined, agent: (id: string) => AgentRow | undefined, now: number, width: number, frame = 0, room = Number.POSITIVE_INFINITY, expanded = false, limits: TeamLimits = TEAM_LIMITS): { header: PanelRow; body: PanelRow[] } {
+  const full = teamRows(state, agent, now, width, frame, room, true, expanded, limits)
   // With no plan there is no task list in the map, and NEXT is the only place the board shows.
   const listed = (state?.plan?.tasks.length ?? 0) > 0
-  const body = listed ? teamRows(state, agent, now, width, frame, room, false, expanded).body : full.body
+  const body = listed ? teamRows(state, agent, now, width, frame, room, false, expanded, limits).body : full.body
   for (const tier of [0, 1, 2] as const satisfies readonly MapTier[]) {
     const map = teamMap(state, agent, width, frame, tier)
     if (map.length === 0) break
@@ -276,6 +367,20 @@ export function teamView(state: TeamState | undefined, agent: (id: string) => Ag
 /** The panel's source: the ledger for the session in focus, the agent store for live child detail. */
 export function teamSource(teamStore: TeamStore, store: AgentStore, onTouch: () => void = () => {}): RowSource {
   const current = (): TeamState | undefined => teamStore.current(store.focusId)
+  // The panel redraws many times a second while something runs; the settings file is read once in a while.
+  let limits = TEAM_LIMITS
+  let readAt = 0
+  const limitsNow = (now: number): TeamLimits => {
+    if (now - readAt < 5_000) return limits
+    readAt = now
+    try {
+      const settings = loadSettingsSync().subagent.team
+      limits = { stallMs: settings.stallMinutes * 60_000, deliverMs: settings.deliverSeconds * 1_000 }
+    } catch {
+      // The last good values stand.
+    }
+    return limits
+  }
   return {
     subscribe(listener) {
       const stops = [teamStore.subscribe(listener), store.subscribe(listener)]
@@ -285,7 +390,7 @@ export function teamSource(teamStore: TeamStore, store: AgentStore, onTouch: () 
     },
     // Both counters only grow, so the sum changes whenever either store does.
     getVersion: () => teamStore.getVersion() + store.getVersion(),
-    rows: (now, width, frame, room, expanded) => teamView(current(), id => store.row(id), now, width, frame, room, expanded),
+    rows: (now, width, frame, room, expanded) => teamView(current(), id => store.row(id), now, width, frame, room, expanded, limitsNow(now)),
     animating() {
       const state = current()
       return state !== undefined && (state.busy || runningEntries(state).length > 0)
