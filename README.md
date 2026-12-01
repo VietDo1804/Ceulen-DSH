@@ -12,6 +12,13 @@ turn off.
 
 [All versions](#changelog) · [release pages](https://github.com/VietDo1804/Ceulen-DSH/releases)
 
+### Unreleased (on `main`)
+
+| | |
+|---|---|
+| **New: codemode hands pictures to the model** | A `read_image` inside a codemode script now passes the picture itself to the calling model. One script can make an image with `web_image` and look at it, with no second call. [Codemode](#pictures-in-codemode), [Generating images](#generating-images-web_image) |
+| **Changed: the thread style** | The usage band shows the time left in each window (`0% 4h`, `6% 5D`, `14% 21D`) instead of its name. A call's time sits right after the call, not at the far edge. A codemode row folds to the calls the script made, and a click shows its output and script. Run `node scripts/tui-style-patch.mjs apply` again to pick this up. [Optional TUI patches](#optional-tui-patches) |
+
 ### 0.2.19 — 30 Nov 2026
 
 Fixes for what 0.2.18 added, found in a review of that release.
@@ -67,6 +74,7 @@ Fixes for what 0.2.18 added, found in a review of that release.
 | Keep an agent out of `.env`, your SSH keys and saved logins until you say so | the [secret-file guard](#secret-files) |
 | Take the project files back to an earlier message | [`/rewind-files`](#rewinding-files) |
 | Run many tool calls in one step and keep the noise out of the context | the `codemode` tool |
+| Make an image and have the model look at it in the same step | [`web_image` and `read_image` inside codemode](#generating-images-web_image) |
 | Read, capture and click through web pages, your own dev server included | [`web_extract`, `web_screenshot`, `web_interact`](#web-tools) |
 | Get a good-looking page or explainer from a cheap model | [`ux_kit` and `ux_audit`](#pages-and-explainers-ux_kit) |
 | Keep project knowledge between sessions | [Munin long-term memory](#long-term-memory-munin) and the `munin_*` tools |
@@ -504,9 +512,10 @@ Every area below is a module. `/ceulen modules` lists them, and
 
 | Area | What it gives you |
 |---|---|
-| Codemode | `codemode`: one JavaScript program calls every visible tool, and only its result reaches the model |
+| Codemode | `codemode`: one JavaScript program calls every visible tool, and only its result reaches the model; a `read_image` inside it passes the picture on. [Guide](#codemode) |
 | Repair | `apply_patch`, `read_slice` |
 | Web | `web_extract`, `web_map`, `web_status`, a Brave search provider and a fetch fallback; native `web_search` and `web_fetch` remain. [Guide](#web-tools) |
+| Images | `web_image`: PNG files from a prompt, through Gemini web, ChatGPT, Z.AI or any OpenAI-compatible endpoint. [Guide](#generating-images-web_image) |
 | Browser capture | `web_screenshot`, `web_pdf`, `web_interact` through local headless Chrome or Chromium: public sites, `localhost` and LAN dev servers, and pages in the session's folder |
 | Structural search | `ast_grep`, `ast_edit` when the `sg` binary is installed |
 | Semantic find | `jfind`: describe a behaviour, and the model judges candidate files and passages |
@@ -645,29 +654,34 @@ return results.map(result => result.status === 'fulfilled' ? result.value : Stri
   changes the deadline (default 120 s, max 600 s) and the output budget.
 - `state.store({ key, value })` and `state.load({ key })` keep small JSON
   values in memory for the life of the session.
-- A successful `read_image` inside the program forwards the picture itself: its
-  stored image rides the codemode result, bounded by the deployment's image
-  count and byte limits, and survives a later script error. So `web_image` a
-  file, then `read_image` the chosen path, in one script:
-
-```js
-const made = await tools.web_image({ prompt: 'a red fox in the snow', n: 1 });
-const file = made.split('\n').filter(line => line.startsWith('file: ')).map(line => line.slice(6))[0];
-return await tools.read_image({ file_path: file });
-```
-
-  Other capture tools (`web_screenshot`, `web_interact`, `ux_audit`) still return
-  no image through codemode; call those directly.
-- This needs a route whose model accepts image input. `read_image` fails closed
-  with `IMAGE_UNSUPPORTED_MODEL` when the resolved provider/model does not
-  declare the `image` modality, so on a text-only route the same script returns
-  an error instead of a picture. Check the active model's input modalities
-  before relying on it; generating an image does not make a text-only model able
-  to see it.
 
 It is on by default. Turn it off in `/ceulen-config` → Tools → Codemode and
 restart DSH. Scripts run in a Node subprocess with the same trust as bash; it
 is not a security sandbox.
+
+#### Pictures in codemode
+
+**Codemode supports images.** A successful `read_image` inside the program
+passes the picture itself to the calling model, beside the script's text
+result. A model can make an image, look at it and judge it in one call:
+
+```js
+const made = await tools.web_image({ prompt: 'a red fox in the snow, watercolor', n: 1 });
+const file = made.split('\n').find(line => line.startsWith('file: '))?.slice(6);
+if (!file) return made; // no image: the text says which providers were tried
+return await tools.read_image({ file_path: file });
+```
+
+- Only `read_image` passes pictures on. Several calls attach in the order they
+  ran, up to the deployment's per-message image count and size limits. A note
+  says what was left out.
+- A picture already read is kept when a later line of the script fails.
+- `web_screenshot`, `web_interact` and `ux_audit` return no picture through
+  codemode. Call them directly when the model needs to see the capture.
+- The route's model must accept image input. On a text-only model
+  `read_image` fails with `IMAGE_UNSUPPORTED_MODEL`, and the script gets an
+  error, not a picture. Making an image does not let a text-only model see
+  it.
 
 ### Advisor
 
@@ -823,8 +837,12 @@ removed at startup.
 
 `/usage` shows the active provider's 5-hour, weekly and monthly windows plus
 credits. `/usage --all` checks every configured provider and `/usage refresh`
-forces a fetch. The footer segment (`Go · 5h 86% · W 88% · M 94%`) appears only
-while the session runs on a subscription route.
+forces a fetch. The footer segment (`Go · 5h 86% 2H · W 88% 5D · M 94% 21D`,
+percent left and time to the reset) appears only while the session runs on a
+subscription route. The `skins` and `thread` styles draw it as a band above
+the prompt instead. Each meter shows the share used and the time left in its
+window: `▰▱▱▱▱▱▱▱ 14% 21D`, with hours as `4h` and minutes as `30m`. This
+works the same for every provider listed here.
 
 Credentials resolve from the environment first, then the DSH credential store:
 
@@ -954,7 +972,7 @@ remove them from `tools.cold` to list them again.
 | `web_search` on Brave | `BRAVE_API_KEY`, or the key row in `/ceulen-config` → Tools → Web. |
 | `web_fetch` as Markdown | `DEEPSEEK_API_KEY`. Without it the plain HTTP path is used. |
 | `web_chat` | A ChatGPT sign-in made with `codex login`, or `WEB_CHAT_API_BASE_URL` and `WEB_CHAT_API_KEY` for an OpenAI-compatible endpoint. |
-| `web_image` | The same ChatGPT sign-in, or `ZAI_API_KEY`, or `WEB_IMAGE_API_BASE_URL` and `WEB_IMAGE_API_KEY`. |
+| `web_image` | One of: the Gemini web sign-in cookies (`GEMINI_WEB_SECURE_1PSID`), the same ChatGPT sign-in, `ZAI_API_KEY`, or `WEB_IMAGE_API_BASE_URL` and `WEB_IMAGE_API_KEY`. [Generating images](#generating-images-web_image) |
 
 Without Chrome the capture tools answer `No local Chrome/Chromium found —
 install Chrome or set CHROME_PATH`, and `ux_audit` reports its browser pass as
@@ -990,6 +1008,69 @@ Which search runs depends on the profile:
 
 `/web-status` prints which of these applies and whether the key is set. The
 fetch provider is used only when pinned.
+
+### Generating images (`web_image`)
+
+`web_image` turns a prompt into PNG files in the project. Use it for a hero
+picture, an icon draft, a placeholder or a mood board. With codemode, the
+model can also look at what it made.
+
+#### Set up a provider
+
+With `provider: "auto"` (the default), these are tried in order. The first
+one that works is used:
+
+| Provider | What it needs | Notes |
+|---|---|---|
+| `gemini` | `GEMINI_WEB_SECURE_1PSID` (and `GEMINI_WEB_SECURE_1PSIDTS`), the gemini.google.com sign-in cookies | Free web tier. After two refusals in a row, `auto` skips it for the rest of the session. |
+| `chatgpt` | A ChatGPT sign-in made with `codex login`, or `CHATGPT_WEB_AUTH_KEY` | Uses your subscription and needs no API key. Makes one image per request, one after another. |
+| `zai` | `ZAI_API_KEY` | `glm-image` unless `model` says otherwise. Honours `size`. |
+| `custom` | `WEB_IMAGE_API_BASE_URL` and `WEB_IMAGE_API_KEY` | Any OpenAI-compatible `/images/generations` endpoint. Honours `size`. |
+
+`/web-status` shows which ones are ready. When none works, the error lists
+each provider and what it is missing.
+
+#### Call it
+
+| Argument | Meaning |
+|---|---|
+| `prompt` | What to draw: subject, setting, style, composition, what to avoid. |
+| `n` | How many images (default 1). |
+| `provider` | `auto`, or one provider to use and no other. |
+| `model`, `size` | Override the provider's model; `WxH` for `zai` and `custom`. |
+| `out_dir` | Where the files go (default `output/imagegen/` in the session folder). |
+| `timeout_ms` | Per provider, default 300 s, at most 600 s. |
+
+The result is plain text:
+
+```text
+provider: chatgpt
+file: /work/site/output/imagegen/pi-web-image-3f9a1c2e-0.png
+skipped: gemini: not configured (…)
+```
+
+- `skipped:` lines name the providers that were passed over and why.
+- `note:` appears when a provider returned fewer images than asked for.
+
+#### Look at the result
+
+The tool writes files; on its own the model does not see them. Two ways to
+let it look, both on a model that accepts images:
+
+- Call `read_image` with the `file:` path.
+- Do both in one codemode script, as in
+  [Pictures in codemode](#pictures-in-codemode). Making several candidates
+  and reading each one lets the model pick the best in one step.
+
+#### Limits
+
+- Calls to the same provider are at least 5 seconds apart
+  (`WEB_IMAGE_MIN_INTERVAL_MS`).
+- `gemini` and `chatgpt` stop at 20 successful images a day
+  (`WEB_IMAGE_DAILY_CAP`).
+- Keyed APIs have no daily cap.
+- Both counters live in memory and reset when DSH restarts. A failed call
+  does not count.
 
 ### Pages and explainers (`ux_kit`)
 
@@ -1229,7 +1310,7 @@ node scripts/tui-<name>-patch.mjs apply
 | `toolname` | renders acronym tool names correctly (`fff` instead of `Fff_grep`) |
 | `plan` | bare `/plan` toggles, "implement in a new session" opens a real new session, the footer names plan mode, and the plan-review and question cards fit the screen (with a todo band up, Keep planning, the answer row and the key hint stay visible, and a short plan leaves no blank block) |
 | `effort` | remembers the reasoning effort per model instead of one level for all |
-| `style` | adds the `skins` and `thread` UI styles (`/theme style …`) |
+| `style` | adds the `skins` and `thread` UI styles (`/theme style …`). After a ceulen-dsh update, run `apply` again: it refreshes the style files in place |
 | `usage` | keeps every usage window visible in the footer |
 | `panel` | lets side panels open without taking keyboard focus |
 
