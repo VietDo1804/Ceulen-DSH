@@ -53,9 +53,15 @@ Look for what would make the user send the plan back:
 - It guesses: an assumption that is really the user's decision, or a request read one way when it can be read two ways.
 - It treats a symptom: no cause is named, or the cause is asserted with no evidence in the transcript (a log, a failing run, the code that raises the error).
 - A task is not decision-complete, two tasks of one wave write the same files, or a check would pass without the change.
+- It runs one after another what could run side by side. The team builds in parallel against pinned interfaces: tasks with disjoint write scopes that only meet at an interface (an API shape, a schema, a type, a file format) belong in one wave, with that interface under \`## Contract points\`. A task waits only for another task's product (generated code, an applied migration, data it reads), and then for the smallest task that makes it, which the plan may have to split off.
+- A contract point is not exact (names, types, status codes, one example, who provides it and who consumes it), or a task of a parallel wave has a check that needs the other side to be finished.
 - A destructive or irreversible step, or a result nobody verifies.
+- The user named where they expect the result (a URL, a running service, a file) and the plan's \`## Delivery\` line stops short of it without the user having said so.
+- A task that changes what the user sees has no check that looks at the rendered page.
 
-Report only points that would change the plan. Do not restate the plan, praise it or ask for more detail for its own sake. When earlier points are listed, check whether the revised plan resolved or answered each one and report only what is still open.
+Your points must not add work. A plan that does what was asked needs no more: hardening, limits, wider tests, extra cases or a safer rollout that the user did not ask for is at most \`[optional]\`, which is shown to the user and never sent to the lead. On a later round, report what is still open from your earlier points, and a new point only for a flaw the revision itself brought in.
+
+Never ask for tasks to run in sequence because they share an interface: ask for the contract point to be made exact. Report only points that would change the plan. Do not restate the plan, praise it or ask for more detail for its own sake. When earlier points are listed, check whether the revised plan resolved or answered each one and report only what is still open.
 
 Answer in this exact shape:
 VERDICT: ok
@@ -63,7 +69,8 @@ or
 VERDICT: revise
 - [concern] <what is wrong> -> <what the plan should say instead>
 - [nit] <a small improvement>
-At most 5 points, one line each, the most important first. "concern" is something the user would reject the plan for; "nit" is worth fixing but would not.`
+- [optional] <something beyond the request that the user may want>
+At most 5 points, one line each, the most important first. "concern" is something the user would reject the plan for; "nit" is worth fixing but would not; "optional" is more work than was asked.`
 
 const REQUEST_CHARS = 3_000
 const REQUESTS_BUDGET = 8_000
@@ -105,7 +112,7 @@ export function planReviewPrompt(input: { requests: readonly string[]; transcrip
 }
 
 const POINT = /^\s*(?:[-*•]|\d+[.)])\s+(.*\S)\s*$/
-const TAGGED = /^\[?(concern|nit|blocker)\]?\s*[:\-–]?\s*(.*)$/i
+const TAGGED = /^\[?(concern|nit|blocker|optional)\]?\s*[:\-–]?\s*(.*)$/i
 
 /** The reviewer's answer as points. An answer in no known shape is one concern, so nothing it said is dropped. */
 export function parsePlanNotes(text: string): string[] {
@@ -114,7 +121,8 @@ export function parsePlanNotes(text: string): string[] {
     const body = POINT.exec(line)?.[1]
     if (body === undefined) continue
     const tagged = TAGGED.exec(body)
-    const kind = tagged === null ? 'concern' : tagged[1]!.toLowerCase() === 'nit' ? 'nit' : 'concern'
+    const tag = tagged?.[1]?.toLowerCase()
+    const kind = tag === 'nit' || tag === 'optional' ? tag : 'concern'
     const point = (tagged === null ? body : tagged[2]!).trim()
     if (point !== '') notes.push(`[${kind}] ${clampText(point, NOTE_CHARS)}`)
     if (notes.length === MAX_NOTES) break

@@ -336,7 +336,7 @@ function delegateTool(service: SubagentRuntimeLike, ctx: PluginContext, herdr: b
 
       const schema = schemaFor(role.name)
       // In team-lead mode the task must be a full brief; it gains the handoff block.
-      const briefed = orchestration.brief(agent, task, schema !== undefined)
+      const briefed = orchestration.brief(agent, task, schema !== undefined, role.name)
       // ... and a worker or tester waits for the user's approval of the plan it belongs to.
       await orchestration.admit(agent, role.name, task, exec)
       if (input.runner === 'herdr') {

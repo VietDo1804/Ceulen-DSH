@@ -28,7 +28,7 @@ export function planDate(now = new Date()): string {
 }
 
 /** Headings a plan must have, in the words the mode prompt gives. */
-export const PLAN_SECTIONS = ['Goal', 'Scope', 'Tasks', 'Acceptance', 'Assumptions'] as const
+export const PLAN_SECTIONS = ['Goal', 'Scope', 'Tasks', 'Acceptance', 'Delivery', 'Assumptions'] as const
 
 /** What the plan says about one task, as far as its row could be read. */
 export interface PlanTask {
@@ -38,6 +38,8 @@ export interface PlanTask {
   readonly owner?: string
   readonly scope?: string
   readonly wave?: number
+  /** What the task waits for from an earlier one, as written: `T1: generated client`. */
+  readonly needs?: string
 }
 
 export interface LeadPlan {
@@ -46,6 +48,8 @@ export interface LeadPlan {
   readonly tasks: readonly string[]
   /** One entry per task id, in the plan's order. */
   readonly rows: readonly PlanTask[]
+  /** The first line under `## Delivery`: `Live: …` or `Not live: …`. */
+  readonly delivery?: string
   /** Required headings the file lacks. */
   readonly missing: readonly string[]
   /** Identity of this exact text: an approval covers one hash. */
@@ -59,12 +63,19 @@ const TASK_ID = /^[\s>*|#-]*(?:\*\*|__|`)?(T\d+)\b/gm
 const CELL_CHARS = 120
 const plain = (text: string): string => text.replace(/[*_`]+/g, '').replace(/\s+/g, ' ').trim().slice(0, CELL_CHARS)
 const cellsOf = (line: string): string[] => line.trim().replace(/^\||\|$/g, '').split('|').map(plain)
-const COLUMNS: readonly { key: 'title' | 'owner' | 'scope' | 'wave'; name: RegExp }[] = [
+type Field = 'title' | 'owner' | 'scope' | 'needs'
+const COLUMNS: readonly { key: Field | 'wave'; name: RegExp }[] = [
   { key: 'owner', name: /owner|role|assignee/i },
   { key: 'wave', name: /wave/i },
+  { key: 'needs', name: /needs|depends|after|waits|blocked/i },
   { key: 'scope', name: /scope|files/i },
   { key: 'title', name: /^(?:task|title|name|what|summary|description)$/i },
 ]
+
+/** A needs cell that names nothing. */
+const NOTHING = /^(?:[-–—.]+|none|nothing|no|n\/a|không(?: có)?)$/i
+/** `after T1: the parser`, `needs T1 (generated client)` on a task's own line. */
+const WAITS = /\b(?:after|needs|waits for|depends on)[ \t:]+(T\d+\b[^|]*)/i
 
 /**
  * What the plan says per task. A table is read by its header (the mode asks
@@ -73,10 +84,11 @@ const COLUMNS: readonly { key: 'title' | 'owner' | 'scope' | 'wave'; name: RegEx
  * that has a field wins, so a `### T1 — title` heading can fill in a table row.
  */
 export function planTasks(markdown: string, ids: readonly string[]): PlanTask[] {
-  const found = new Map<string, { title?: string; owner?: string; scope?: string; wave?: number }>()
-  const put = (id: string, key: 'title' | 'owner' | 'scope', value: string | undefined): void => {
+  const found = new Map<string, { title?: string; owner?: string; scope?: string; wave?: number; needs?: string }>()
+  const put = (id: string, key: Field, value: string | undefined): void => {
     const row = found.get(id) ?? {}
-    if (value !== undefined && value !== '' && row[key] === undefined) row[key] = value
+    // A dash or "none" in the needs cell says the task waits for nothing.
+    if (value !== undefined && value !== '' && row[key] === undefined && !(key === 'needs' && NOTHING.test(value))) row[key] = value
     found.set(id, row)
   }
   const wave = (id: string, text: string | undefined): void => {
@@ -85,7 +97,7 @@ export function planTasks(markdown: string, ids: readonly string[]): PlanTask[] 
     if (row.wave === undefined && Number.isInteger(value) && value > 0) row.wave = value
     found.set(id, row)
   }
-  let columns: Map<number, 'title' | 'owner' | 'scope' | 'wave'> | undefined
+  let columns: Map<number, Field | 'wave'> | undefined
   for (const line of markdown.split('\n')) {
     if (!line.trim().startsWith('|')) {
       columns = undefined
@@ -96,6 +108,7 @@ export function planTasks(markdown: string, ids: readonly string[]): PlanTask[] 
         put(dotted[1]!, 'owner', parts[0])
         put(dotted[1]!, 'scope', parts[1])
         wave(dotted[1]!, parts.find(part => /\bwave\b/i.test(part)))
+        put(dotted[1]!, 'needs', parts.map(part => WAITS.exec(part)?.[1]?.trim()).find(part => part !== undefined))
         continue
       }
       // `T1: title`, `**T1 — title** (files)`, `### T2 (wave 1) - title`; a sentence that only starts with an id is not a title.
@@ -105,6 +118,8 @@ export function planTasks(markdown: string, ids: readonly string[]): PlanTask[] 
       const rest = match[1] === undefined ? match[4]! : match[4]!.split(match[1])[0]!
       put(match[2]!, 'title', plain(rest))
       wave(match[2]!, /\bwave\s*(\d+)/i.exec(`${match[3] ?? ''} ${rest}`)?.[1])
+      const waits = WAITS.exec(match[3]?.slice(1, -1) ?? '')?.[1] ?? WAITS.exec(match[4]!)?.[1]
+      put(match[2]!, 'needs', waits === undefined ? undefined : plain(waits))
       continue
     }
     const cells = cellsOf(line)
@@ -129,15 +144,92 @@ export function planTasks(markdown: string, ids: readonly string[]): PlanTask[] 
   return ids.map(id => ({ id, ...found.get(id) }))
 }
 
+/** The role a task's owner cell names: the cell is a role, often with its route after it. */
+export const ownerRole = (task: PlanTask): string => /[a-z]+/.exec((task.owner ?? '').toLowerCase())?.[0] ?? ''
+
+export interface PlanShape {
+  readonly tasks: number
+  readonly waves: number
+  /** The most tasks one wave runs side by side. */
+  readonly widest: number
+}
+
+/** How the plan's waves run, when every task says its wave. */
+export function planShape(rows: readonly PlanTask[]): PlanShape | undefined {
+  if (rows.length === 0 || rows.some(row => row.wave === undefined)) return undefined
+  const sizes = new Map<number, number>()
+  for (const row of rows) sizes.set(row.wave!, (sizes.get(row.wave!) ?? 0) + 1)
+  return { tasks: rows.length, waves: sizes.size, widest: Math.max(...sizes.values()) }
+}
+
+/** `5 tasks in 3 waves, up to 2 at once`: the line the user reads on the review card. */
+export function shapeLine(shape: PlanShape): string {
+  const waves = `${shape.waves} ${shape.waves === 1 ? 'wave' : 'waves'}`
+  if (shape.tasks === 1) return '1 task'
+  return shape.widest === 1 ? `${shape.tasks} tasks in ${waves}, one at a time` : `${shape.tasks} tasks in ${waves}, up to ${shape.widest} at once`
+}
+
+/**
+ * Worker tasks that sit in a later wave than the first worker task and do not
+ * say what they wait for. A 2026-12-02 run put the backend in a wave of its
+ * own and the UI and the tool server behind it, although all three met only at
+ * a schema and an API shape the plan had already pinned: the two waited for
+ * the largest task of the run. A task that names what it waits for can be
+ * judged by the advisor and the user; one that names nothing just waits.
+ * Review and test tasks come after what they check and are not asked.
+ */
+export function unexplainedWaits(rows: readonly PlanTask[]): PlanTask[] {
+  const workers = rows.filter(row => ownerRole(row) === 'worker' && row.wave !== undefined)
+  if (workers.length < 2) return []
+  const first = Math.min(...workers.map(row => row.wave!))
+  return workers.filter(row => row.wave! > first && row.needs === undefined)
+}
+
+/** What the lead is told about a plan whose worker tasks wait without a reason. */
+export function waitsText(waiting: readonly PlanTask[]): string {
+  const ids = waiting.map(row => row.id).join(', ')
+  return [
+    `${ids} ${waiting.length === 1 ? 'is a worker task in a later wave, and its row does' : 'are worker tasks in a later wave, and their rows do'} not say what ${waiting.length === 1 ? 'it waits' : 'they wait'} for.`,
+    'A task waits only for another task\'s product (generated code, an applied migration, data it reads): name it in a `Needs` column of the Tasks table, e.g. `T1: generated client`.',
+    'A task that only meets another at an interface (an API shape, a schema, a type, a file format) runs in the same wave: pin that interface under `## Contract points` and move the task up. When it needs only a small part of an earlier task, make that part its own small task and run the rest side by side.',
+  ].join('\n')
+}
+
+const DELIVERY_CHARS = 160
+
+/**
+ * Where the result stands for the user when the run ends, in the plan's own
+ * words. A 2026-12-02 plan left "apply the schema, build, restart" to an
+ * administrator in the middle of a long Scope paragraph; the user had named
+ * the running site, approved the plan, and then found nothing there. The line
+ * has to open with `Live:` or `Not live:` so that the card can show it and
+ * nobody has to find it.
+ */
+export function deliveryLine(markdown: string): string | undefined {
+  const lines = markdown.split('\n')
+  const start = lines.findIndex(line => heading('Delivery').test(line))
+  if (start === -1) return undefined
+  for (const line of lines.slice(start + 1)) {
+    if (/^#{1,6}[ \t]/.test(line)) return undefined
+    const text = line.replace(/^[\s>*-]+/, '').replace(/[*_`]+/g, '').replace(/\s+/g, ' ').trim()
+    if (text === '') continue
+    if (!/^(?:not live|live)\b/i.test(text)) return undefined
+    return text.length <= DELIVERY_CHARS ? text : `${text.slice(0, DELIVERY_CHARS - 1).trimEnd()}…`
+  }
+  return undefined
+}
+
 export function readPlan(markdown: string): LeadPlan {
   const title = /^#[ \t]+(.+)$/m.exec(markdown)?.[1]?.trim() ?? ''
   const tasks = [...new Set([...markdown.matchAll(TASK_ID)].map(match => match[1]!))]
+  const delivery = deliveryLine(markdown)
   const missing: string[] = [
     ...(title === '' ? ['a `# title`'] : []),
     ...PLAN_SECTIONS.filter(name => !heading(name).test(markdown)).map(name => `\`## ${name}\``),
     ...(tasks.length === 0 ? ['task ids (T1, T2, …) under `## Tasks`'] : []),
+    ...(heading('Delivery').test(markdown) && delivery === undefined ? ['a first line `Live: …` or `Not live: …` under `## Delivery`'] : []),
   ]
-  return { title: title === '' ? 'Plan' : title, tasks, rows: planTasks(markdown, tasks), missing, hash: createHash('sha256').update(markdown).digest('hex') }
+  return { title: title === '' ? 'Plan' : title, tasks, rows: planTasks(markdown, tasks), ...(delivery === undefined ? {} : { delivery }), missing, hash: createHash('sha256').update(markdown).digest('hex') }
 }
 
 /** What the lead is told when it has no plan, or a plan that is not a plan yet. */
@@ -146,7 +238,9 @@ export const PLAN_SHAPE = [
   '# <title>',
   '## Goal — the outcome and its success criteria',
   '## Scope — what changes, by subsystem; what is out of scope',
-  '## Tasks — one row per task: id (T1, T2, …), owner role, write scope, the check that proves it done, its wave',
+  '## Tasks — one row per task: id (T1, T2, …), owner role, write scope, the check that proves it done, its wave, what it needs from an earlier task ("—" when nothing)',
+  '## Contract points — only when tasks meet at an interface: C1, C2, … with exact names, types, one example, who provides it and who consumes it',
   '## Acceptance — the checks for the whole result',
+  '## Delivery — first line `Live: <where the user will see the result when the run ends>` or `Not live: <what is left, and who does it>`; then the steps that get it there',
   '## Assumptions — everything you inferred and did not ask the user; "none" if there is nothing',
 ].join('\n')

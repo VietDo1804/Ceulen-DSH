@@ -6,7 +6,7 @@
  * no timers.
  */
 import { parseTodos, type TodoItem } from '../todoview/index.js'
-import { changedWords, parseChanged, parseScope, type ScopeRule } from './scope.js'
+import { ASIDE, HEADED, changedWords, parseChanged, parseScope, type ScopeRule } from './scope.js'
 import type { TeamCopy } from './isolate.js'
 
 /**
@@ -23,6 +23,8 @@ export interface TeamReport {
   changedWords?: readonly string[]
   /** The report has a CHECKS line. */
   checks?: boolean
+  /** The report names a look at the rendered page (the runtime audit or a screenshot). */
+  looked?: boolean
 }
 
 /** One run of an agent inside a wave: a brief, or a correction. */
@@ -142,6 +144,8 @@ export interface TeamChild {
   changedWords?: readonly string[]
   /** Its last report has a CHECKS line. */
   checks?: boolean
+  /** The report names a look at the rendered page (the runtime audit or a screenshot). */
+  looked?: boolean
   /** Prompt tokens of its last request, and its model's window. */
   context?: number
   contextWindow?: number
@@ -211,6 +215,8 @@ export interface CheckpointRow {
   /** The handoff status of this run, and whether its report had a CHECKS line. */
   readonly status?: TeamReport['status']
   readonly checks?: boolean
+  /** Its report names a look at the rendered page. */
+  readonly looked?: boolean
 }
 
 export type TeamPhase = 'plan' | 'contract' | 'dispatch' | 'review' | 'done'
@@ -268,7 +274,17 @@ export function parseBrief(task: string): TeamBrief {
 const JSON_STATUS = /"status"\s*:\s*"(done|partial|blocked)"/gi
 const JSON_BLOCKERS = /"blockers?"\s*:\s*"((?:[^"\\]|\\.)*)"/i
 const JSON_CHANGED = /"changed"\s*:\s*\[([^\]]*)\]/gi
-const CHECKS = /^[\s>*#-]*(?:\*\*|__)?CHECKS(?:\*\*|__)?\s*:|"checks"\s*:/im
+/** `CHECKS:`, also with an aside or as a heading: a worker that wrote `CHECKS (all run by me):`, then `**CHECKS**`, was told it had named no check (2026-12-02). */
+const CHECKS = new RegExp(`^[\\s>*#-]*(?:\\*\\*|__)?CHECKS(?:\\*\\*|__)?${ASIDE}\\s*:|${HEADED('CHECKS')}|"checks"\\s*:`, 'im')
+/** A look at the rendered page: the runtime audit, a screenshot, or a tester's `look <url> · <state>: …` line. Driving the page through the browser tool is not one. */
+const LOOK = /\bux_audit\b|\bscreenshots?\b|^[\s>*-]*look\b/i
+const NOT_DONE = /\bnot run\b|\bnot available\b|\bunavailable\b|\bskipped\b|\bcould not\b|\bcannot\b|\bno server\b|\bkhông\b|\bchưa\b/i
+
+/** The report names a look at the rendered page that was really taken; "ux_audit: not run" is not one. */
+export function lookedAtPage(text: string): boolean {
+  return text.split('\n').some(line => LOOK.test(line) && !NOT_DONE.test(line))
+}
+
 const NO_BLOCKER = /^(?:none\b|no\b|n\/a|[-—]\s*$)/i
 
 /**
@@ -339,7 +355,7 @@ export const runningEntries = (state: TeamState): TeamEntry[] => state.waves.fla
 export function reportOf(state: TeamState, entry: TeamEntry): TeamReport {
   if (entry.report !== undefined) return entry.report
   const child = state.children.get(entry.childId)
-  return child === undefined ? {} : { status: child.status, blocker: child.blocker, changed: child.changed, changedWords: child.changedWords, checks: child.checks }
+  return child === undefined ? {} : { status: child.status, blocker: child.blocker, changed: child.changed, changedWords: child.changedWords, checks: child.checks, looked: child.looked }
 }
 
 /** The plan task of one run, e.g. `T3` or `T3.f1`. */
@@ -638,6 +654,7 @@ export class TeamStore {
     delete child.changed
     delete child.changedWords
     delete child.checks
+    delete child.looked
     this.enter(state, childId, 'brief', now, true)
     this.emit()
     return true
@@ -662,6 +679,7 @@ export class TeamStore {
       child.changed = last.report?.changed
       child.changedWords = last.report?.changedWords
       child.checks = last.report?.checks
+      child.looked = last.report?.looked
     }
     child.tasks = Math.max(1, child.tasks - 1)
     this.emit()
@@ -682,6 +700,7 @@ export class TeamStore {
       delete child.changed
       delete child.changedWords
       delete child.checks
+      delete child.looked
       child.calls = 0
       child.budgetTold = false
       child.stallTold = false
@@ -735,6 +754,7 @@ export class TeamStore {
     delete child.changed
     delete child.changedWords
     delete child.checks
+    delete child.looked
     child.stallTold = false
     child.activeAt = now
     this.emit()
@@ -761,6 +781,7 @@ export class TeamStore {
         ...(child.scopeRule === undefined ? {} : { scope: child.scopeRule }),
         ...(report.changed === undefined ? {} : { changed: report.changed }), ...(report.changedWords === undefined ? {} : { words: report.changedWords }),
         ...(report.status === undefined ? {} : { status: report.status }), ...(report.checks === undefined ? {} : { checks: report.checks }),
+        ...(report.looked === true ? { looked: true } : {}),
       }
     })
   }
@@ -870,6 +891,7 @@ export class TeamStore {
       child.changedWords = parseChanged(text) === undefined ? changed : changedWords(text)
     }
     if (CHECKS.test(text)) child.checks = true
+    if (lookedAtPage(text)) child.looked = true
     if (status === undefined && blocker === undefined) return
     child.status = status ?? child.status
     child.blocker = blocker
