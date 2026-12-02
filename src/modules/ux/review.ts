@@ -343,7 +343,10 @@ export function pageChecks(): RuntimeFinding[] {
 
   // Wasted space between columns: a side column that stops far above its
   // neighbour leaves a hole no single element owns, so the empty-block check
-  // above cannot see it. A sticky column follows the reader, so it is exempt.
+  // above cannot see it. A narrow sticky column (a table of contents) follows
+  // the reader, so it is exempt; a half-width one only hides the hole. Seen
+  // 2026-12-02: told "or make it sticky", a model made both halves of a hero
+  // sticky and left the gap where it was.
   if (vw >= 768) {
     const contentBottom = (el: Element): number => {
       let bottom = 0
@@ -354,7 +357,7 @@ export function pageChecks(): RuntimeFinding[] {
       }
       return bottom === 0 ? el.getBoundingClientRect().bottom : bottom
     }
-    const followsScroll = (el: Element): boolean => [el, el.firstElementChild].some((node) => node !== null && /sticky|fixed/.test(getComputedStyle(node).position))
+    const followsScroll = (el: Element, row: Element): boolean => el.getBoundingClientRect().width <= row.getBoundingClientRect().width * 0.4 && [el, el.firstElementChild].some((node) => node !== null && /sticky|fixed/.test(getComputedStyle(node).position))
     let holes = 0
     let worst = 0
     let worstName = ''
@@ -378,7 +381,7 @@ export function pageChecks(): RuntimeFinding[] {
         }).map(contentBottom))
       }
       for (const column of columns) {
-        if (column === longest || followsScroll(column)) continue
+        if (column === longest || followsScroll(column, row)) continue
         const rect = column.getBoundingClientRect()
         const beside = rect.left >= span.right - 1 || rect.right <= span.left + 1
         const sameRow = rect.top < span.bottom && rect.bottom > span.top
@@ -392,7 +395,7 @@ export function pageChecks(): RuntimeFinding[] {
         }
       }
     }
-    if (holes > 0) add('low', 'uneven-columns', `${holes} column(s) end far above their neighbour; largest gap ${Math.round(worst)}px`, `${worstName}: rebalance the columns or make it sticky`)
+    if (holes > 0) add('low', 'uneven-columns', `${holes} column(s) end far above their neighbour; largest gap ${Math.round(worst)}px`, `${worstName}: fill the hole with the page's own content: move an item from the long column into this one, let the next block span both columns, or stack the two`)
   }
 
   const focusables = Array.from(document.querySelectorAll('a[href],button,input,select,textarea,[tabindex]:not([tabindex="-1"])')).filter((el) => {
@@ -730,6 +733,8 @@ export interface DesignPart {
 export interface DesignSpec {
   /** The content container: at most `max` px, with at least `gutter` px a side. */
   content?: { max: number; gutter: number }
+  /** `edge`: the nav bar runs edge to edge inside the content gutter, not inside the container. */
+  nav?: 'edge'
   parts?: DesignPart[]
 }
 
@@ -748,9 +753,11 @@ export function designSpec(design: string | undefined): DesignSpec | undefined {
     return undefined
   }
   if (raw === null || typeof raw !== 'object') return undefined
-  const { content, parts } = raw as { content?: { max?: unknown; gutter?: unknown }; parts?: unknown }
+  const { content, nav, parts } = raw as { content?: { max?: unknown; gutter?: unknown }; nav?: unknown; parts?: unknown }
   const spec: DesignSpec = {}
   if (typeof content?.max === 'number' && typeof content.gutter === 'number' && content.max > 0 && content.gutter >= 0) spec.content = { max: content.max, gutter: content.gutter }
+  // The nav is measured against the gutter, so it needs the content block too.
+  if (nav === 'edge' && spec.content !== undefined) spec.nav = 'edge'
   const text = (value: unknown): value is string => typeof value === 'string' && value.trim() !== ''
   const token = (value: unknown): value is string => typeof value === 'string' && /^--[a-z0-9-]+$/i.test(value)
   const kept = (Array.isArray(parts) ? parts : []).filter((part): part is DesignPart => {
@@ -815,6 +822,45 @@ export function layoutChecks(spec: DesignSpec): RuntimeFinding[] {
           check: 'content-width',
           message: `the content runs ${measured}px wide at ${window.innerWidth}px, where DESIGN.md asks for ${aim}px: ${Math.round((vw - measured) / 2)}px of empty margin a side instead of ${Math.round((vw - aim) / 2)}px`,
           detail: `give the container every section uses width: min(${max}px, 100% - ${2 * gutter}px) (tokens.css may name them --wrap and --gutter), and run the nav edge to edge inside the same gutter`,
+        })
+      }
+    }
+  }
+
+  // The nav bar: where its first and last visible things sit against the page edges.
+  // Seen 2026-12-02: told in DESIGN.md to run the nav edge to edge, a model kept it
+  // inside the 1320px container twice, 300px in from each side at 1920px.
+  if (spec.nav === 'edge' && spec.content !== undefined) {
+    const nav = Array.from(document.querySelectorAll('nav, [role="navigation"]')).find((el) => shown(el) && el.getBoundingClientRect().top + window.scrollY < 200)
+    if (nav !== undefined) {
+      let bar: Element = nav
+      for (let up = nav.parentElement; up !== null && up !== document.body; up = up.parentElement) {
+        const rect = up.getBoundingClientRect()
+        if (rect.top + window.scrollY >= 200 || rect.height >= 240) break
+        bar = up
+      }
+      let left = Number.POSITIVE_INFINITY
+      let right = Number.NEGATIVE_INFINITY
+      const take = (rect: DOMRect): void => {
+        if (rect.width <= 0 || rect.height <= 0 || rect.width >= vw - 2) return
+        left = Math.min(left, rect.left)
+        right = Math.max(right, rect.right)
+      }
+      const walker = document.createTreeWalker(bar, NodeFilter.SHOW_TEXT)
+      for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+        if ((node.textContent ?? '').trim() === '' || node.parentElement === null || !shown(node.parentElement)) continue
+        const range = document.createRange()
+        range.selectNodeContents(node)
+        for (const rect of Array.from(range.getClientRects())) take(rect)
+      }
+      for (const el of Array.from(bar.querySelectorAll('img, svg, button, input, a'))) if (shown(el)) take(el.getBoundingClientRect())
+      const { gutter } = spec.content
+      if (Number.isFinite(left) && Math.max(left, vw - right) > gutter + 24) {
+        findings.push({
+          severity: 'medium',
+          check: 'nav-edge',
+          message: `the nav starts ${Math.round(left)}px from the left edge and ends ${Math.round(vw - right)}px from the right at ${window.innerWidth}px, where DESIGN.md runs it edge to edge with a ${gutter}px gutter`,
+          detail: `take the nav bar out of the content container: the bar spans the full width with padding-inline: var(--gutter) (at most ${gutter}px), the name at the left edge and the last link at the right edge. The sections below keep their container`,
         })
       }
     }
@@ -1546,7 +1592,7 @@ export function formatRuntimeReport(audit: RuntimeAudit): string {
   lines.push('')
   const motionChecked = audit.motion === undefined ? '' : 'jank-prone motion, overflow during motion, arrivals on scroll, chart time labels, what a novalidate form says to an empty submit, '
   const hoverChecked = audit.hoverChecked === true ? 'hover rules that move things, ' : ''
-  const layoutChecked = audit.layoutChecked === true ? 'content width and signature parts against DESIGN.md (≥1280px), ' : ''
+  const layoutChecked = audit.layoutChecked === true ? 'content width, nav and signature parts against DESIGN.md (≥1280px), ' : ''
   lines.push(`checks: overflow, images, names, headings, meta, tap targets (≤480px), focus, contrast (approximate, inherited background), field labels, submit buttons disabled from the start, clipped text, empty space and empty bands, uneven columns, text on text, diagrams and charts, chart types against their data, kit scripts left unused, ${layoutChecked}${motionChecked}${hoverChecked}reduced-motion fallback, broken text values, colours against DESIGN.md, Vietnamese glyphs and headline marks (Vietnamese pages only), console errors.`)
   lines.push('not checked: keyboard order — drive the page with web_interact to verify it.')
   return lines.join('\n')

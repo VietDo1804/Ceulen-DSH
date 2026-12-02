@@ -162,11 +162,13 @@ from where the pointer came in.
 ## Audit parts
 
 `ux_audit` checks these on the rendered page at 1280px and wider: the content
-width, and the parts the signature cannot do without.
+width, the nav running edge to edge, and the parts the signature cannot do
+without.
 
 ```json
 {
   "content": { "max": 1320, "gutter": 48 },
+  "nav": "edge",
   "parts": [
     { "name": "panel", "band": "--lime-soft", "width": 0.35, "height": 280, "before": 1.2, "say": "the hero's workbench panel: a block in var(--lime-soft), at least a third of the page wide and 280px tall, beside the headline in the first screen" },
     { "name": "diagram", "selector": "figure[data-diagram]", "before": 1.4, "say": "inside the hero panel, the product's own parts as <figure data-diagram><pre> lines such as `Pull request -> Kiln: push`, with `accent:` on the product" },

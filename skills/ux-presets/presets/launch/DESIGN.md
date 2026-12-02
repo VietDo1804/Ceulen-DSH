@@ -151,11 +151,13 @@ fills from where the pointer came in.
 ## Audit parts
 
 `ux_audit` checks these on the rendered page at 1280px and wider: the content
-width, and the parts the signature cannot do without.
+width, the nav running edge to edge, and the parts the signature cannot do
+without.
 
 ```json
 {
   "content": { "max": 1320, "gutter": 48 },
+  "nav": "edge",
   "parts": [
     { "name": "stage", "band": "--brand", "before": 1.6, "say": "a full-width band in var(--brand) that starts within the first screen and a half, with the product window built in HTML sitting on it (pulled up so it starts on paper)" },
     { "name": "note", "tilted": "--signal", "say": "one note in var(--signal), pinned to the top edge of the window and turned with transform: rotate(-3deg), saying the single thing to notice" },
