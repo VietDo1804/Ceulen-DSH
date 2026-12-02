@@ -17,6 +17,14 @@
 //   forever unless answered — javascriptDialogOpening is auto-answered
 //   (dismiss by default, a {dialog} step arms the answer once) so a
 //   confirm()-triggering click can never hang the run (issue 2026-09-18).
+// - `load` is not "the page is ready". React streams Suspense content (a
+//   Next.js loading.tsx page) into `<div hidden id="S:0">` and moves it into
+//   place 200–400 ms AFTER load. Until then the page shows its fallback and
+//   every matching element is zero-size: clicks failed as "not visible",
+//   wait_for passed on the hidden copy, evaluate read the skeleton (22% of
+//   sol's web_interact calls failed, 2026-11-18..12-02). So a navigation and
+//   each step first wait for that reveal (settlePage), lookups skip the
+//   hidden copy, and click/hover/type wait for a visible element at rest.
 
 import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -30,6 +38,11 @@ const NAVIGATE_TIMEOUT_MS = 15_000;
 const WAIT_FOR_TIMEOUT_MS = 5_000;
 const DEFAULT_STEP_TIMEOUT_MS = 60_000;
 const POLL_INTERVAL_MS = 100;
+/** How long click, hover and type wait for their element to be there, visible and at rest. */
+const ACTION_TIMEOUT_MS = 5_000;
+const ACTION_POLL_MS = 50;
+/** How long a navigation or a step waits for streamed content to be revealed. */
+const SETTLE_TIMEOUT_MS = 3_000;
 
 // ── Connection ────────────────────────────────────────────────────────────
 
@@ -319,22 +332,44 @@ const KEY_MAP: Record<string, KeyEvent> = {
   Space: { code: "Space", key: " ", windowsVirtualKeyCode: 32, text: " " },
 };
 
-/** Map a press step key to CDP keyDown/keyUp descriptors. */
+/** CDP's modifier bits, by the names models write. */
+const MODIFIERS: Record<string, number> = { alt: 1, option: 1, control: 2, ctrl: 2, meta: 4, cmd: 4, command: 4, shift: 8 };
+
+/**
+ * Map a press step key to CDP keyDown/keyUp descriptors. A key is a named key,
+ * a single character, or a chord such as `Control+k` or `Shift+Tab`
+ * (sol and flash both sent chords; they used to fail as unsupported).
+ */
 export function buildPressEvents(key: string): { down: Record<string, unknown>; up: Record<string, unknown> } {
+  const parts = key.length > 1 ? key.split("+") : [key];
+  const chord = parts.length > 1 && parts.every((part) => part !== "");
+  const main = chord ? parts[parts.length - 1] : key;
+  let modifiers = 0;
+  for (const part of chord ? parts.slice(0, -1) : []) {
+    const bit = MODIFIERS[part.toLowerCase()];
+    if (bit === undefined) throw new Error(`press: unsupported modifier "${part}" in "${key}" (Control, Shift, Alt, Meta)`);
+    modifiers |= bit;
+  }
+  const shift = (modifiers & 8) !== 0;
   const mapped =
-    KEY_MAP[key] ??
-    (key.length === 1
+    KEY_MAP[main] ??
+    (main.length === 1
       ? {
-          code: /^[0-9]$/.test(key) ? `Digit${key}` : `Key${key.toUpperCase()}`,
-          key,
-          windowsVirtualKeyCode: key.toUpperCase().charCodeAt(0),
-          text: key,
+          code: /^[0-9]$/.test(main) ? `Digit${main}` : `Key${main.toUpperCase()}`,
+          key: shift ? main.toUpperCase() : main,
+          windowsVirtualKeyCode: main.toUpperCase().charCodeAt(0),
+          text: shift ? main.toUpperCase() : main,
         }
       : null);
-  if (!mapped) throw new Error(`press: unsupported key "${key}" (named keys or a single character)`);
-  const { text, ...rest } = mapped;
-  const down = text ? { type: "keyDown", ...rest, text } : { type: "rawKeyDown", ...rest };
-  const up = { type: "keyUp", ...rest };
+  if (!mapped) throw new Error(`press: unsupported key "${key}" (a named key, a single character, or a chord like Control+k)`);
+  const { text: plain, ...rest } = mapped;
+  // With Control, Alt or Meta held the key is a shortcut, not text to insert.
+  const text = (modifiers & 7) === 0 ? plain : undefined;
+  const held = modifiers === 0 ? {} : { modifiers };
+  // Chrome leaves editing shortcuts to the embedder; select-all is the one pages rely on before typing.
+  const commands = (modifiers === 2 || modifiers === 4) && main.toLowerCase() === "a" ? { commands: ["selectAll"] } : {};
+  const down = text ? { type: "keyDown", ...rest, ...held, text } : { type: "rawKeyDown", ...rest, ...held, ...commands };
+  const up = { type: "keyUp", ...rest, ...held };
   return { down, up };
 }
 
@@ -404,30 +439,143 @@ export function waitForLoad(
   return promise;
 }
 
-/**
- * Page-side element lookup for click/hover/type/wait_for: a CSS selector, or
- * Playwright's `text=Label` form, which models write from habit (a 2026-11-21
- * flash smoke sent `{click:"text=Account"}`). `text=` picks the deepest
- * visible element whose text contains the label, preferring an exact match.
- */
-const FIND_ELEMENT = `(s) => {
-  if (!s.startsWith("text=")) return document.querySelector(s);
-  let t = s.slice(5).trim();
-  if (/^(["']).*\\1$/.test(t)) t = t.slice(1, -1);
-  const norm = (v) => (v || "").replace(/\\s+/g, " ").trim();
-  const shown = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
-  const hits = [...document.querySelectorAll("body *")].filter((e) => norm(e.textContent).includes(t) && shown(e));
-  const deepest = hits.filter((e) => ![...e.children].some((c) => norm(c.textContent).includes(t)));
-  return deepest.find((e) => norm(e.textContent) === t) || deepest[0] || null;
-}`;
+/** React's id for a streamed segment it has not moved into place yet: `<div hidden id="S:0">`. */
+const STAGED_ID = "/S:[0-9a-f]+$/";
 
 /**
- * The element lookup a step's selector goes through. `extended` (the tuned
- * web_interact) resolves `text=` too; otherwise it is plain querySelector, as
- * before the tuning.
+ * Page-side element lookup for click/hover/type/wait_for. Returns every
+ * match that is not inside a streamed segment React has yet to reveal (that
+ * copy is in the DOM but hidden, and is moved, not cloned), how many were
+ * dropped for that reason, and the helpers the callers share.
+ *
+ * A selector is CSS, or (tuned tool only) Playwright's `text=Label` form,
+ * which models write from habit (a 2026-11-21 flash smoke sent
+ * `{click:"text=Account"}`). `text=` picks the deepest visible element whose
+ * text contains the label, preferring an exact match.
  */
-function findElement(sel: string, extended: boolean): string {
-  return extended ? `(${FIND_ELEMENT})(${sel})` : `document.querySelector(${sel})`;
+const LOOKUP = `(s, extended) => {
+  const staged = (e) => { for (let h = e.closest("div[hidden][id]"); h; h = h.parentElement && h.parentElement.closest("div[hidden][id]")) if (${STAGED_ID}.test(h.id)) return true; return false; };
+  const shown = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+  const name = (n) => "<" + n.tagName.toLowerCase() + (n.id ? "#" + n.id : "") + (typeof n.className === "string" && n.className.trim() ? "." + n.className.trim().split(/\\s+/).slice(0, 2).join(".") : "") + ">";
+  const why = (e) => { for (let n = e; n; n = n.parentElement) if (getComputedStyle(n).display === "none") return (n === e ? "it" : "its ancestor " + name(n)) + " is display:none"; return "it has no layout box"; };
+  let found;
+  if (extended && s.startsWith("text=")) {
+    let t = s.slice(5).trim();
+    if (/^(["']).*\\1$/.test(t)) t = t.slice(1, -1);
+    const norm = (v) => (v || "").replace(/\\s+/g, " ").trim();
+    const hits = [...document.querySelectorAll("body *")].filter((e) => norm(e.textContent).includes(t) && shown(e));
+    const deepest = hits.filter((e) => ![...e.children].some((c) => norm(c.textContent).includes(t)));
+    const pick = deepest.find((e) => norm(e.textContent) === t) || deepest[0];
+    found = pick ? [pick] : [];
+  } else found = [...document.querySelectorAll(s)];
+  const all = found.filter((e) => !staged(e));
+  return { all, staged: found.length - all.length, shown, why };
+}`;
+
+/** The lookup call for one selector; `extended` (the tuned web_interact) resolves `text=` too. */
+function lookup(selector: string, extended: boolean): string {
+  return `(${LOOKUP})(${JSON.stringify(selector)}, ${extended})`;
+}
+
+/** True while the document is still streaming in, or React holds streamed content it has not revealed. */
+const STREAM_PENDING = `(() => { if (document.readyState === "loading") return true; for (const d of document.querySelectorAll("div[hidden][id]")) if (${STAGED_ID}.test(d.id)) return true; return false; })()`;
+
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/** A CDP call that lost its document to a navigation; the same call on the new document can succeed. */
+function navigatedAway(err: unknown): boolean {
+  return /Execution context was destroyed|Cannot find context|Inspected target navigated/i.test(err instanceof Error ? err.message : String(err));
+}
+
+/**
+ * Wait, bounded, until the page is past its streaming phase (see the trap
+ * note at the top). Returns at once on a page that is already there, which
+ * is every page that does not stream. Never throws: a closed or wedged page
+ * is the following step's error to report.
+ */
+export async function settlePage(connection: CdpConnection, sessionId: string, timeoutMs: number = SETTLE_TIMEOUT_MS): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    let pending: unknown;
+    try {
+      pending = unwrapEvaluate(await connection.send("Runtime.evaluate", { expression: STREAM_PENDING, returnByValue: true }, sessionId));
+    } catch (err) {
+      if (!navigatedAway(err)) return;
+      pending = true;
+    }
+    if (!pending || Date.now() >= deadline) return;
+    await sleep(ACTION_POLL_MS);
+  }
+}
+
+type ActionProbe =
+  | { state: "missing"; staged: number }
+  | { state: "hidden"; count: number; why: string }
+  | { state: "unfocusable" }
+  | { state: "ready"; x: number; y: number; w: number; h: number };
+
+/** One Runtime.evaluate of an action probe; a navigation under it reads as "not there yet". */
+async function probeAction(connection: CdpConnection, sessionId: string, expression: string): Promise<ActionProbe> {
+  try {
+    return unwrapEvaluate(await connection.send("Runtime.evaluate", { expression, returnByValue: true }, sessionId)) as ActionProbe;
+  } catch (err) {
+    if (navigatedAway(err)) return { state: "missing", staged: 0 };
+    throw err;
+  }
+}
+
+function actionError(probe: ActionProbe, selector: string): Error {
+  if (probe.state === "hidden") {
+    // A zero-size rect (display:none etc.) would put the trusted click at
+    // the viewport origin — hitting whatever interactive element lives
+    // there WITH user activation while reporting ok. Fail loudly instead.
+    return new Error(`element not visible (zero size): ${selector} — ${probe.why}${probe.count > 1 ? ` (${probe.count} matches, none visible)` : ""}`);
+  }
+  if (probe.state === "unfocusable") return new Error(`element is not focusable: ${selector}`);
+  return new Error(`no element matches ${selector}${probe.state === "missing" && probe.staged > 0 ? " (it is in content the page has not revealed yet)" : ""}`);
+}
+
+/**
+ * The point to click or hover: the first VISIBLE match, scrolled into view,
+ * once its box is the same on two looks in a row. Waits up to
+ * ACTION_TIMEOUT_MS for that, because a page that has fired `load` may still
+ * be hydrating, streaming, or running an entrance animation; a click at a
+ * moving element's old position lands on nothing and still reports ok.
+ * An element that never rests (a looping animation) is clicked where it is.
+ */
+async function actionPoint(connection: CdpConnection, sessionId: string, selector: string, extended: boolean): Promise<{ x: number; y: number }> {
+  const expression = `(() => { const q = ${lookup(selector, extended)}; if (!q.all.length) return { state: "missing", staged: q.staged }; const el = q.all.find(q.shown); if (!el) return { state: "hidden", count: q.all.length, why: q.why(q.all[0]) }; el.scrollIntoView({ block: "center", behavior: "instant" }); const r = el.getBoundingClientRect(); return { state: "ready", x: r.x + r.width / 2, y: r.y + r.height / 2, w: r.width, h: r.height }; })()`;
+  const deadline = Date.now() + ACTION_TIMEOUT_MS;
+  const near = (a: number, b: number) => Math.abs(a - b) < 1;
+  let last: ActionProbe | undefined;
+  for (;;) {
+    const probe = await probeAction(connection, sessionId, expression);
+    if (probe.state === "ready" && last?.state === "ready" && near(last.x, probe.x) && near(last.y, probe.y) && near(last.w, probe.w) && near(last.h, probe.h)) return probe;
+    last = probe;
+    if (Date.now() >= deadline) break;
+    await sleep(ACTION_POLL_MS);
+  }
+  if (last.state === "ready") return last;
+  throw actionError(last, selector);
+}
+
+/**
+ * Focus the element a type step writes into, waiting like {@link actionPoint}
+ * does. A match with no box is still tried, as before: a zero-size input can
+ * take focus, a display:none one cannot.
+ */
+async function focusForTyping(connection: CdpConnection, sessionId: string, selector: string, extended: boolean): Promise<void> {
+  const expression = `(() => { const q = ${lookup(selector, extended)}; if (!q.all.length) return { state: "missing", staged: q.staged }; const el = q.all.find(q.shown) || q.all[0]; el.focus(); if (document.activeElement === el) return { state: "ready", x: 0, y: 0, w: 0, h: 0 }; return q.shown(el) ? { state: "unfocusable" } : { state: "hidden", count: q.all.length, why: q.why(el) }; })()`;
+  const deadline = Date.now() + ACTION_TIMEOUT_MS;
+  for (;;) {
+    const probe = await probeAction(connection, sessionId, expression);
+    if (probe.state === "ready") return;
+    if (Date.now() >= deadline) {
+      if (probe.state === "hidden") throw new Error(`element is not focusable: ${selector} — ${probe.why}`);
+      throw actionError(probe, selector);
+    }
+    await sleep(ACTION_POLL_MS);
+  }
 }
 
 async function runStep(
@@ -440,22 +588,7 @@ async function runStep(
   try {
     if ("click" in step || "hover" in step) {
       const selector = "click" in step ? step.click : step.hover;
-      const sel = JSON.stringify(selector);
-      const point = unwrapEvaluate(
-        await connection.send(
-          "Runtime.evaluate",
-          {
-            expression: `(() => { const el = ${findElement(sel, extended)}; if (!el) return null; el.scrollIntoView({ block: "center" }); const r = el.getBoundingClientRect(); if (r.width <= 0 || r.height <= 0) return { hidden: true }; return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`,
-            returnByValue: true,
-          },
-          sessionId,
-        ),
-      ) as { x: number; y: number; hidden?: boolean } | null;
-      if (!point) throw new Error(`no element matches ${selector}`);
-      // A zero-size rect (display:none etc.) would put the trusted click at
-      // the viewport origin — hitting whatever interactive element lives
-      // there WITH user activation while reporting ok. Fail loudly instead.
-      if (point.hidden) throw new Error(`element not visible (zero size): ${selector}`);
+      const point = await actionPoint(connection, sessionId, selector, extended);
       // Trusted pointer input: a real mouseMoved is what fires :hover,
       // mouseenter/mouseover and hover-revealed menus; el.dispatchEvent does not.
       // The tuned tool also moves before a click, as a user's pointer would.
@@ -476,16 +609,7 @@ async function runStep(
       return { label, ok: true };
     }
     if ("type" in step) {
-      const sel = JSON.stringify(step.type.selector);
-      const probe = unwrapEvaluate(
-        await connection.send(
-          "Runtime.evaluate",
-          { expression: `(() => { const el = ${findElement(sel, extended)}; if (!el) return { missing: true }; el.focus(); return { focused: document.activeElement === el }; })()`, returnByValue: true },
-          sessionId,
-        ),
-      ) as { missing?: boolean; focused?: boolean } | undefined;
-      if (!probe || probe.missing) throw new Error(`no element matches ${step.type.selector}`);
-      if (!probe.focused) throw new Error(`element is not focusable: ${step.type.selector}`);
+      await focusForTyping(connection, sessionId, step.type.selector, extended);
       await connection.send("Input.insertText", { text: step.type.text }, sessionId);
       return { label, ok: true };
     }
@@ -510,16 +634,17 @@ async function runStep(
         await new Promise((r) => setTimeout(r, step.wait_for as number));
         return { label, ok: true };
       }
-      const sel = JSON.stringify(step.wait_for);
+      // Present, and not in the hidden copy React has yet to reveal. Presence,
+      // not visibility: pages wait on hidden things too (a file input).
+      const expression = `${lookup(step.wait_for, extended)}.all.length > 0`;
       const deadline = Date.now() + WAIT_FOR_TIMEOUT_MS;
       while (Date.now() < deadline) {
-        const found = unwrapEvaluate(
-          await connection.send(
-            "Runtime.evaluate",
-            { expression: `!!${findElement(sel, extended)}`, returnByValue: true },
-            sessionId,
-          ),
-        );
+        const found = await connection
+          .send("Runtime.evaluate", { expression, returnByValue: true }, sessionId)
+          .then(unwrapEvaluate, (err) => {
+            if (navigatedAway(err)) return false;
+            throw err;
+          });
         if (found) return { label, ok: true };
         await new Promise((r) => setTimeout(r, POLL_INTERVAL_MS));
       }
@@ -728,6 +853,7 @@ export async function navigatePage(page: PageHandle, url: string, waitForSec?: n
   } finally {
     page.tracking = true;
   }
+  await raceBounded(settlePage(page.connection, page.sessionId), SETTLE_TIMEOUT_MS + 1_000, "settle timed out").catch(() => {});
   if (waitForSec) await new Promise((r) => setTimeout(r, Math.round(waitForSec * 1000)));
 }
 
@@ -771,7 +897,10 @@ export async function runOnPage(
       outcome = { label: stepLabel(step), ok: true };
     } else {
       const label = stepLabel(step);
-      outcome = await raceBounded(runStep(connection, sessionId, step, opts.extended === true), stepTimeoutMs, stepTimeoutError(stepTimeoutMs))
+      // A step can follow a navigation the step before it caused: let that
+      // document finish streaming first (free when nothing is in flight).
+      const run = settlePage(connection, sessionId).then(() => runStep(connection, sessionId, step, opts.extended === true));
+      outcome = await raceBounded(run, stepTimeoutMs, stepTimeoutError(stepTimeoutMs))
         .catch((err: Error) => ({ label, ok: false as const, error: err.message }));
       // The arm covers exactly the step that follows it — an unconsumed
       // accept must not silently approve an unrelated dialog steps later.
