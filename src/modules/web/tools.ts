@@ -412,7 +412,12 @@ function interactTool(ctx: PluginContext, tuned: boolean): ToolDefinition {
         ? { text: tuned && args.screenshot === false ? 'No screenshot (screenshot: false).' : 'No screenshot returned.' }
         : await saveScreenshot(ctx, result.screenshot, `interact-${new URL(args.url).hostname || 'page'}`, !failed)
       const text = `${lines.join('\n')}\n\n${screenshot.text}`
-      if (failed) throw new Error(text)
+      if (failed) {
+        // The failing step first: the TUI shows this block in red, and a log that opens with "ok" reads as noise.
+        const at = result.outcomes.findIndex(outcome => !outcome.ok)
+        const skipped = steps.length - result.outcomes.length
+        throw new Error(`step ${at + 1} of ${steps.length} failed${skipped > 0 ? `; ${skipped} later ${skipped === 1 ? 'step' : 'steps'} not run` : ''}\n${text}`)
+      }
       return { text, ...(screenshot.image === undefined ? {} : { image: screenshot.image }) }
     },
   })
