@@ -180,6 +180,10 @@ export interface CeulenSettings {
     /** Open the Subagents side panel when a delegate starts (needs the tui-panel patch). */
     autoOpen: boolean
   }
+  tui: {
+    /** Apply the bundle's dsh-tui patches when a TUI session starts and finds one missing. */
+    autoPatch: boolean
+  }
   [key: string]: unknown
 }
 
@@ -253,6 +257,7 @@ export function defaultSettings(): CeulenSettings {
     plan: { model: '', implement: '', fallbacks: [], implementFallbacks: [] },
     usage: { enabled: true, showStatus: true, intervalMinutes: 5, providers: [] },
     agentbar: { autoOpen: true },
+    tui: { autoPatch: true },
   }
 }
 
@@ -378,6 +383,7 @@ export function normalizeSettings(raw: unknown, env = true): CeulenSettings {
   const plan = isRecord(raw.plan) ? raw.plan : {}
   const usage = isRecord(raw.usage) ? raw.usage : {}
   const agentbar = isRecord(raw.agentbar) ? raw.agentbar : {}
+  const tui = isRecord(raw.tui) ? raw.tui : {}
 
   const settings: CeulenSettings = {
     ...base,
@@ -489,6 +495,9 @@ export function normalizeSettings(raw: unknown, env = true): CeulenSettings {
     },
     agentbar: {
       autoOpen: bool(agentbar.autoOpen, base.agentbar.autoOpen),
+    },
+    tui: {
+      autoPatch: bool(tui.autoPatch, base.tui.autoPatch),
     },
   }
   return settings

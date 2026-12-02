@@ -111,38 +111,38 @@ dsh --profile tui
 pnpm replaces the dependency, the plugin manager keeps the bundle registered,
 and the profile keeps your settings (`$DSH_HOME/ceulen/settings.json`).
 
-## Optional TUI patches
+## TUI patches
 
 These preserve advisor notes, the context dashboard, tool names, plan mode
 (including question cards that fit the screen under a todo band), per-model
 effort, UI styles, the monthly usage countdown and side panels that open without
-taking focus. They edit the *installed* dsh-tui copy and are reverted by every
-dsh-tui upgrade. Re-apply all eight after upgrading:
+taking focus. They edit the *installed* dsh-tui copy.
+
+The bundle applies them by itself: a TUI session that starts and finds one
+missing runs the scripts in the background and asks for a restart
+(`tui.autoPatch`, on by default). By hand:
 
 ```sh
-for p in advisor context toolname plan effort style panel usage; do
-  node "${DSH_HOME:-$HOME/.dsh}/profiles/tui/node_modules/ceulen-dsh/scripts/tui-$p-patch.mjs" apply || break
-done
-for p in advisor context toolname plan effort style panel usage; do
-  node "${DSH_HOME:-$HOME/.dsh}/profiles/tui/node_modules/ceulen-dsh/scripts/tui-$p-patch.mjs" check || break
-done
-node "${DSH_HOME:-$HOME/.dsh}/profiles/tui/node_modules/ceulen-dsh/scripts/tui-question-fit-smoke.mjs"
+cd "${DSH_HOME:-$HOME/.dsh}/profiles/tui/node_modules/ceulen-dsh"
+node scripts/tui-patches.mjs apply     # every patch that is missing
+node scripts/tui-patches.mjs check     # exit 1 when one is missing
+node scripts/tui-question-fit-smoke.mjs
 ```
 
 The last line renders the plan-review and question cards headless and exits
 non-zero when a control falls off screen (`check` only proves the edits exist).
 
-`/ceulen doctor` reports `tui footer: … · advisor-block applied|stock …`, and each
-script's `check` exits non-zero when its patch is missing. The footer patch was
-deleted — dsh-tui 0.17.0+ renders plugin footer fields natively. Patches target
-dsh-tui 0.20.2 (gates also accept 0.20.0/0.20.1); re-apply after every upgrade. Doctor reports the seven UI patches;
-check the usage-cap patch separately with the script loop above.
+`/ceulen doctor` reports `tui patches: …` for the booted profile and
+`tui footer: … · advisor-block applied|stock …` for every profile. Patches
+target dsh-tui 0.20.2 (gates also accept 0.20.0/0.20.1). A patched file is a
+copy of its own, not a hard link into pnpm's store, so a later install does not
+restore the stock text.
 
 Portable regression checks (Node.js, npm and `tar`; downloads the pinned stock
 TUI 0.20.0/0.20.1/0.20.2 tarballs, or reuses npm's cache):
 
 ```sh
-node --test scripts/tui-*-patch.test.mjs
+node --test scripts/tui-*-patch.test.mjs scripts/tui-patches.test.mjs
 ```
 
 ## Uninstall

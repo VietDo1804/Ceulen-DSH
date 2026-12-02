@@ -15,9 +15,10 @@
  * Usage: node scripts/tui-context-patch.mjs [apply|revert|check] [--tui <dir>]
  * Re-run `apply` after a dsh-tui update; `check` exits 1 when not applied.
  */
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { writeDetached } from './tui-patch-fs.mjs'
 
 const CHAT = 'lib/types/screens/Chat.js'
 
@@ -146,7 +147,7 @@ if (action === 'apply') {
     console.error(`apply failed: ${CHAT} does not match dsh-tui ${version}. Re-check the package version.`)
     process.exit(1)
   }
-  writeFileSync(chatPath, before.replace(search, PATCHED))
+  writeDetached(chatPath, before.replace(search, PATCHED))
   console.log(`applied the /context ANSI dashboard redirect on dsh-tui ${version}. Restart the TUI.`)
   process.exit(0)
 }
@@ -155,5 +156,5 @@ if (count(before, PATCHED) !== 1 && count(before, LEGACY_PATCHED) !== 1) {
   process.exit(1)
 }
 const search = count(before, PATCHED) === 1 ? PATCHED : LEGACY_PATCHED
-writeFileSync(chatPath, before.replace(search, STOCK))
+writeDetached(chatPath, before.replace(search, STOCK))
 console.log(`reverted the /context redirect on dsh-tui ${version}. Restart the TUI.`)

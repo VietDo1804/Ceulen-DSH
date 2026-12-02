@@ -12,9 +12,10 @@
  * Usage: node scripts/tui-panel-patch.mjs [apply|revert|check] [--tui <dir>]
  * Re-run `apply` after a dsh-tui update; `check` exits 1 when not applied.
  */
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { writeDetached } from './tui-patch-fs.mjs'
 
 const SUPPORTED = ['0.20.0', '0.20.1', '0.20.2']
 const SERVICE = 'lib/types/dsh-adapter/panels.js'
@@ -90,5 +91,5 @@ for (const edit of EDITS) {
   files.set(edit.file, before.replace(search, replacement))
 }
 // Validate every edit before writing: a moved later anchor must leave no half patch.
-for (const [file, source] of files) writeFileSync(join(root, file), source)
+for (const [file, source] of files) writeDetached(join(root, file), source)
 console.log(`${action === 'apply' ? 'applied' : 'reverted'} the panel reveal patch on dsh-tui ${version}. Restart the TUI.`)

@@ -101,10 +101,12 @@ If a bundle is now denied, the startup error names it — fix `engines.dsh`
 dsh plugin --profile tui add @deepseek-harness-tui/dsh-tui@^<minor>
 node -p "require(process.env.HOME+'/.dsh/profiles/tui/node_modules/@deepseek-harness-tui/dsh-tui/package.json').version"
 
-# ALL SEVEN patches: each edits a file inside the installed dsh-tui package, so
-# an add/remove/reinstall wipes every one of them.
-for p in advisor context toolname plan effort style panel; do node scripts/tui-$p-patch.mjs apply || exit 1; done
-for p in advisor context toolname plan effort style panel; do node scripts/tui-$p-patch.mjs check || exit 1; done
+# ALL EIGHT patches (advisor context toolname plan effort style panel usage): each
+# edits a file inside the installed dsh-tui package, so a reinstall of dsh-tui
+# wipes every one of them. A TUI start re-applies them too (`tui.autoPatch`),
+# but an update is verified here, not at the next start.
+node scripts/tui-patches.mjs apply || exit 1
+node scripts/tui-patches.mjs check || exit 1
 # `check` proves anchors, not behaviour: render the question cards headless.
 node scripts/tui-question-fit-smoke.mjs || exit 1
 ```
@@ -188,8 +190,11 @@ not replace a literal old version that becomes a no-op after an upgrade.
   and `check` on every installed 0.20.x TUI (gate: 0.20.0/0.20.1/0.20.2). Repeat this usage-cap check at the
   final seven-patch gate. It raises the bounded cap to 64, preserving the default
   16 and field-count limits; do not apply it to unverified versions.
-- Re-apply all seven after every `dsh plugin add/remove`/`update` — pnpm rewrites
-  the package tree and the patch files live inside it.
+- Check all eight after every `dsh plugin add/remove`/`update`
+  (`node scripts/tui-patches.mjs check`). A patched file is its own copy, not a
+  hard link into pnpm's store, so adding another plugin leaves it alone; a new
+  dsh-tui version replaces the files, and the next TUI start (or `apply`) puts
+  the patches back.
 
 ## 5. Sync ceulen-dsh
 
@@ -294,8 +299,8 @@ npm i -g --allow-scripts=@deepseek-ai/dsh-subprocess-local,koffi,node-pty,@googl
   @deepseek-ai/dsh@<old-core>
 # restore engines.dsh + README pins, then:
 dsh plugin --profile tui add @deepseek-harness-tui/dsh-tui@<exact-old-tui>
-for p in advisor context toolname plan effort style panel; do node scripts/tui-$p-patch.mjs apply || exit 1; done
-for p in advisor context toolname plan effort style panel; do node scripts/tui-$p-patch.mjs check || exit 1; done
+node scripts/tui-patches.mjs apply || exit 1
+node scripts/tui-patches.mjs check || exit 1
 node scripts/tui-question-fit-smoke.mjs || exit 1
 ```
 

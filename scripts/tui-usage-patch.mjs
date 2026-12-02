@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 // dsh-tui 0.20.0/0.20.1/0.20.2 clamps setField(maxCells: 64) to 32 before layout.
 // Keep the default and field-count limits; allow all usage windows to survive.
-import { readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { writeDetached } from './tui-patch-fs.mjs'
 
 const args = process.argv.slice(2)
 const action = args.shift() ?? 'check'
@@ -29,7 +30,7 @@ try {
     process.exit(applied ? 0 : 1)
   }
   if ((action === 'apply' && original) || (action === 'revert' && applied)) {
-    writeFileSync(file, source.replace(action === 'apply' ? stock : patched, action === 'apply' ? patched : stock))
+    writeDetached(file, source.replace(action === 'apply' ? stock : patched, action === 'apply' ? patched : stock))
   }
   console.log('Usage cap patch ' + (action === 'apply' ? 'applied' : 'reverted') + ' on dsh-tui ' + version + '. Restart the TUI.')
 } catch (error) {

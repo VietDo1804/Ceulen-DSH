@@ -21,9 +21,10 @@
  * Usage: node scripts/tui-effort-patch.mjs [apply|revert|check] [--tui <dir>]
  * Re-run `apply` after a dsh-tui update; `check` exits 1 when not applied.
  */
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { writeDetached } from './tui-patch-fs.mjs'
 
 const PREFS = 'lib/types/effortPrefs.js'
 const ACTIONS = 'lib/types/dsh-adapter/channel/model-actions.js'
@@ -172,6 +173,9 @@ nextActions = swapBlock(nextActions, apply)
 if (nextActions === undefined) fail(ACTIONS)
 const nextPrefs = apply ? prefs.replace(LADDER, ROUTE_PREFS) : prefs.replace(ROUTE_PREFS, LADDER)
 
-writeFileSync(join(root, PREFS), nextPrefs)
-writeFileSync(join(root, ACTIONS), nextActions)
+// The actions file imports the new exports of the prefs file: a TUI that
+// starts mid-run must never see the import without the export.
+if (apply) writeDetached(join(root, PREFS), nextPrefs)
+writeDetached(join(root, ACTIONS), nextActions)
+if (!apply) writeDetached(join(root, PREFS), nextPrefs)
 console.log(`${apply ? 'applied' : 'reverted'} the per-model effort patch on dsh-tui ${version}. Restart the TUI.`)

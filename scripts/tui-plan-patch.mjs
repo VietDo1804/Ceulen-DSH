@@ -36,9 +36,10 @@
  * Usage: node scripts/tui-plan-patch.mjs [apply|revert|check] [--tui <dir>]
  * Restart the TUI after apply/revert.
  */
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { writeDetached } from './tui-patch-fs.mjs'
 
 const CHAT = 'lib/types/screens/Chat.js'
 const MODE = 'lib/types/dsh-adapter/channel/mode-actions.js'
@@ -430,7 +431,7 @@ if (action === 'apply') {
     files.set(edge.file, read(edge.file).replace(edge.stock, edge.patched))
     written += 1
   }
-  for (const [file, text] of files) writeFileSync(join(root, file), text)
+  for (const [file, text] of files) writeDetached(join(root, file), text)
   console.log(written === 0
     ? `dsh-tui ${version}: plan patch already applied.`
     : `applied the plan patch on dsh-tui ${version} (${written} edit${written === 1 ? '' : 's'}). Restart the TUI.`)
@@ -443,5 +444,5 @@ if (missing.length > 0) {
   process.exit(1)
 }
 for (const edge of commandEdge) files.set(edge.file, read(edge.file).replace(edge.patched, edge.stock))
-for (const [file, text] of files) writeFileSync(join(root, file), text)
+for (const [file, text] of files) writeDetached(join(root, file), text)
 console.log(`reverted the plan patch on dsh-tui ${version}. Restart the TUI.`)

@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
+import { AsyncResource } from 'node:async_hooks'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { AgentLike, CommandResult, PluginContext } from '../../core/types.js'
@@ -25,6 +26,7 @@ import { logLine } from '../../core/log.js'
 import { credential } from '../../core/credentials.js'
 import { applyConfig } from '../config/index.js'
 import { applyUpgrade, bootProfile } from './upgrade.js'
+import { autoPatch, autoPatchNote, missingPatches, patchMarkers, tuiRoot } from './tuipatch.js'
 import { compatReport, formatCompat, registerProviderCompat } from './compat.js'
 
 const execFileAsync = promisify(execFile)
@@ -82,6 +84,7 @@ async function statusText(): Promise<string> {
     `${bundleLabel()} · upstream ${upstream.pinned}`,
     `upstream check · ${formatUpstream(upstream)}`,
     `bundle npm · ${formatBundleUpdate(bundle)}`,
+    ...(autoPatchNote() === undefined ? [] : [`tui · ${autoPatchNote()}`]),
     `modules ${on.length}/${counts.total} mounted · ${off.length} disabled`,
     `mounted: ${on.length > 0 ? on.join(', ') : '(none)'}`,
     ...(off.length > 0 ? [`disabled: ${off.join(', ')}`] : []),
@@ -217,32 +220,23 @@ export function tuiFooterState(): string {
     } catch {
       // Report the profile anyway.
     }
-    // An unreadable or missing file counts as not applied.
-    const has = (needle: string, ...rel: string[]): boolean => {
-      try {
-        return readFileSync(join(dir, 'lib', 'types', ...rel), 'utf8').includes(needle)
-      } catch {
-        return false
-      }
-    }
     // No status adapter (0.16.x): the usage segment stays above the prompt.
-    const footer = has('setField(', 'dsh-adapter', 'status.js') ? 'footer-native' : 'footer-stock (0.16.x has no footer slot; usage renders above the prompt)'
-    const advisor = has("event.source === 'advisor'", 'channel', 'projection.js')
-    const contextRedirect = has("runExternalCommandOutcome('context'", 'screens', 'Chat.js')
-    const toolNames = has('TOOL_NAME_ALIASES', 'components', 'messages', 'AssistantToolUseMessage.js')
-    // The leading-space marker also flags the older patch whose toggle-off
-    // sent `/planoff` ("no such command").
-    const planMode = has('the argument carries its own leading space', 'screens', 'Chat.js') &&
-      has("id: 'plan',", 'dsh-adapter', 'channel', 'mode-permission-actions.js') &&
-      has('ceulen-plan: Esc with feedback', 'components', 'questions', 'PlanReviewPanel.js') &&
-      has('ceulen-plan: fit the card to the screen', 'components', 'questions', 'PlanReviewPanel.js') &&
-      has('ceulen-plan: fit the question card', 'components', 'questions', 'AskUserQuestionPanel.js')
-    const effortPerModel = has('readRouteEffortPref(capture.provider, capture.model) ?? preferredEffort', 'dsh-adapter', 'channel', 'model-actions.js')
-    const uiStyle = has('ceulen-style:', 'uiStyle.js')
+    let footer = 'footer-stock (0.16.x has no footer slot; usage renders above the prompt)'
+    try {
+      if (readFileSync(join(dir, 'lib', 'types', 'dsh-adapter', 'status.js'), 'utf8').includes('setField(')) footer = 'footer-native'
+    } catch {
+      // An unreadable or missing file counts as stock.
+    }
+    const markers = patchMarkers(dir)
+    const advisor = markers.advisor
+    const contextRedirect = markers.context
+    const toolNames = markers.toolname
+    const planMode = markers.plan
+    const effortPerModel = markers.effort
+    const uiStyle = markers.style
     // A tree patched before the newest style (thread) existed: the new script refuses it until the old one reverts it.
-    const uiSkins = has("id: 'thread'", 'uiStyle.js')
-    const panelReveal = has('ceulen-panel: open without moving keyboard focus', 'dsh-adapter', 'panels.js') &&
-      has("ceulen-panel: reveal keeps the chat focused", 'components', 'sidePanel', 'useSidePanel.js')
+    const uiSkins = markers.thread
+    const panelReveal = markers.panel
     states.push(`${profile}:${version} ${footer} · effort-per-model ${effortPerModel ? 'applied' : 'stock (one effort for every model; run scripts/tui-effort-patch.mjs apply)'} · ui-style ${uiStyle ? (uiSkins ? 'applied' : 'applied without the thread style (revert with the script that applied it, then run scripts/tui-style-patch.mjs apply)') : 'stock (layout stays dsh; run scripts/tui-style-patch.mjs apply)'} · advisor-block ${advisor ? 'applied' : 'stock (advisor notes stay out of the transcript; run scripts/tui-advisor-patch.mjs apply)'} · context-redirect ${contextRedirect ? 'applied' : 'stock (the built-in /context dump stays; run scripts/tui-context-patch.mjs apply)'} · tool-names ${toolNames ? 'applied' : 'stock (fff_grep renders as Fff_grep; run scripts/tui-toolname-patch.mjs apply)'} · plan-mode ${planMode ? 'applied' : 'stock (/plan asks on/off, Esc drops a typed answer, the footer may not name plan mode and a question or plan card under the todo band loses its bottom rows; run scripts/tui-plan-patch.mjs apply)'} · panel-reveal ${panelReveal ? 'applied' : 'stock (the Subagents panel cannot open without taking focus, so it never auto-opens; run scripts/tui-panel-patch.mjs apply)'}`)
   }
   return states.length === 0 ? 'dsh-tui not installed' : states.join(' · ')
@@ -268,6 +262,84 @@ async function compatLines(ctx: PluginContext, agent?: AgentLike): Promise<strin
   }
   if (routes.length === 0) return ['compat: no active route — /provider-compat <provider/model> checks one']
   return routes.map(route => formatCompat(compatReport(route)))
+}
+
+/** Whether the booted profile's dsh-tui carries every patch, and who applies a missing one. */
+export function tuiPatchState(): string {
+  const auto = loadSettingsSync().tui.autoPatch
+  const mode = auto ? 'applied at session start (tui.autoPatch)' : 'tui.autoPatch is off'
+  const profile = bootProfile()
+  if (profile === undefined || !existsSync(join(tuiRoot(profile), 'package.json'))) return `${mode} · this profile has no dsh-tui`
+  const missing = missingPatches(tuiRoot(profile))
+  const note = autoPatchNote()
+  if (missing.length === 0) return `${mode} · ${profile}: all in place${note === undefined ? '' : ' (applied in this session: restart the TUI to load them)'}`
+  return `${mode} · ${profile}: missing ${missing.join(', ')} (${auto ? 'the next TUI start applies them, or run' : 'run'} node scripts/tui-patches.mjs apply)`
+}
+
+/**
+ * Tell the user once. The toast service drops a text while the TUI has no
+ * sink for it yet (the first seconds of a start), so a refused toast is tried
+ * again for a while; `/ceulen` and the log carry the same line either way.
+ */
+function notifyTui(ctx: PluginContext, text: string, color: 'success' | 'warning', tries = 40): void {
+  let delivered = false
+  try {
+    const service = ctx.get('tuiToast', false) as { show?(text: string, options?: { color?: string; timeoutMs?: number }): unknown } | undefined
+    delivered = service?.show?.(text, { color, timeoutMs: 12_000 }) === true
+    if (delivered) logLine('tuipatch', 'notice shown in the TUI')
+  } catch {
+    // Optional surface.
+  }
+  if (delivered) return
+  if (tries <= 1) {
+    logLine('tuipatch', 'the restart notice found no TUI surface; /ceulen shows it')
+    return
+  }
+  setTimeout(() => notifyTui(ctx, text, color, tries - 1), 3_000).unref()
+}
+
+/**
+ * A footer field that stays until the TUI is restarted. dsh-tui takes a field
+ * only from inside the writing plugin's own activation, and recomposes the
+ * service when a session starts, so the write goes through the injected child
+ * and can be repeated.
+ */
+function footerReminder(ctx: PluginContext, key: string): { show(text: string): void; repaint(): void } {
+  let child: PluginContext | undefined
+  let inChild: ((fn: () => void) => void) | undefined
+  let wanted: string | undefined
+  const repaint = (): void => {
+    const owner = child
+    const text = wanted
+    if (owner === undefined || text === undefined) return
+    const write = (): void => {
+      try {
+        const service = owner.get('tuiStatus', false) as { setField?(key: string, text: string, options: Record<string, unknown>): unknown; set?(key: string, text: string): unknown } | undefined
+        if (typeof service?.setField === 'function') service.setField(key, text, { slot: 'right-tail', tone: 'warning', maxCells: 32 })
+        else service?.set?.(key, text)
+      } catch {
+        // Optional surface.
+      }
+    }
+    if (inChild === undefined) write()
+    else inChild(write)
+  }
+  try {
+    ctx.inject(['tuiStatus'], injected => {
+      child = injected
+      inChild = AsyncResource.bind((fn: () => void): void => fn())
+      repaint()
+    })
+  } catch {
+    // Optional surface: headless and web profiles have no status service.
+  }
+  return {
+    show(text) {
+      wanted = text
+      repaint()
+    },
+    repaint,
+  }
 }
 
 async function doctorText(ctx: PluginContext, agent?: AgentLike): Promise<string> {
@@ -306,6 +378,7 @@ async function doctorText(ctx: PluginContext, agent?: AgentLike): Promise<string
     `binaries: git=${bins[0]} gh=${bins[1]} sg=${bins[2]} tar=${bins[3]}`,
     ...(await compatLines(ctx, agent)),
     `tui footer: ${tuiFooterState()}`,
+    `tui patches: ${tuiPatchState()}`,
     await herdrDoctorLine(),
     `disabled: ${settings.disabled.length > 0 ? settings.disabled.join(', ') : '(none)'}`,
   ].join('\n')
@@ -434,6 +507,38 @@ export const inject = ['commands']
 
 export function apply(ctx: PluginContext): void {
   registerProviderCompat(ctx)
+  // Detached on purpose: the scripts take a second or two and a start-up never waits for them.
+  // A toast lasts seconds, and a first start sits in the TUI's set-up guide
+  // while it shows. So the footer keeps a short reminder, and the first turns
+  // of this process show the toast again.
+  let restartNotice: string | undefined
+  let reminders = 0
+  const footer = footerReminder(ctx, 'ceulen:restart')
+  // dsh-tui takes a toast only from inside the plugin's own activation (an
+  // async-context token). An event handler runs in the emitter's context, so
+  // the reminder is sent through the context this apply runs in.
+  const inActivation = AsyncResource.bind((fn: () => void): void => fn())
+  void autoPatch().then(outcome => {
+    if (outcome.notice === undefined) return
+    if (outcome.applied.length > 0) {
+      restartNotice = 'Ceulen set up dsh-tui. Restart the TUI to load it.'
+      footer.show('restart to load Ceulen UI')
+    }
+    notifyTui(ctx, outcome.notice, outcome.applied.length > 0 ? 'success' : 'warning')
+  })
+  let remindedAt = 0
+  ctx.on('session/created', () => footer.repaint())
+  ctx.on('agent/status', (payload: { agent?: AgentLike; status?: string } | undefined) => {
+    footer.repaint()
+    // A turn of the user's own session is starting: they are looking at the chat now.
+    if (restartNotice === undefined || reminders >= 3 || payload?.status === 'idle') return
+    if (payload?.agent === undefined || payload.agent.session?.header?.parentSession !== undefined) return
+    if (Date.now() - remindedAt < 60_000) return
+    remindedAt = Date.now()
+    reminders += 1
+    const text = restartNotice
+    inActivation(() => notifyTui(ctx, text, 'success', 10))
+  })
   registerCommandSafe(ctx, {
     name: 'ceulen',
     description: 'Ceulen bundle status, upstream releases, modules and diagnostics',

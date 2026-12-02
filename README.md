@@ -20,7 +20,7 @@ turn off.
 | **New: the orchestrator runs an agent team** | Agents have names and keep their context, so the lead gives the next related task to the agent that already knows the code. A brief for a busy agent waits in its queue, a small addition is a follow-up (`T3.f1`) with no plan card, and the team board survives a restart. Two agents that must write the same files at once can: one works in its own copy of the project (`isolate: true`), merged in when it hands off. [Agent team](#agent-team) |
 | **Fixed: corrections the lead sent were never counted** | On DSH 0.2.2-rc.5 a `send_message` correction was not recorded, so corrected work showed as `accepted`. Work is now accepted when its board row is marked done, not when the lead moves on. [Agent team](#agent-team) |
 | **Changed: the Team panel shows the active wave** | Earlier waves fold into one row; a click or Enter opens them. [Team panel](#team-panel) |
-| **Changed: the thread style** | The usage band shows the time left in each window (`0% 4h`, `6% 5D`, `14% 21D`) instead of its name. A call's time sits right after the call, and a subagent's call count and clock right after its task, not at the far edge. A codemode row folds to the calls the script made, and a click shows its output and script. Run `node scripts/tui-style-patch.mjs apply` again to pick this up. [Optional TUI patches](#optional-tui-patches) |
+| **Changed: the thread style** | The usage band shows the time left in each window (`0% 4h`, `6% 5D`, `14% 21D`) instead of its name. A call's time sits right after the call, and a subagent's call count and clock right after its task, not at the far edge. A codemode row folds to the calls the script made, and a click shows its output and script. Run `node scripts/tui-style-patch.mjs apply` again to pick this up. [TUI patches](#tui-patches) |
 
 ### 0.2.19 — 30 Nov 2026
 
@@ -45,7 +45,7 @@ Fixes for what 0.2.18 added, found in a review of that release.
 - [Feature reference](#feature-reference)
 - [Configuration](#configuration)
 - [Guides](#guides)
-- [Optional TUI patches](#optional-tui-patches)
+- [TUI patches](#tui-patches)
 - [Known gaps](#known-gaps)
 - [Credential safety](#credential-safety)
 - [Upstream releases](#upstream-releases)
@@ -108,6 +108,11 @@ DSH has no `tui` template, so the second command installs two things into the
 `dsh plugin`, which runs the package manager inside the profile and mounts
 the bundle there; a plain `npm install ceulen-dsh` only downloads it.
 
+The first start finishes the set-up by itself. Part of what Ceulen shows lives
+in the TUI app, so the bundle applies its [TUI patches](#tui-patches) to the
+installed `dsh-tui` and a notice asks for one restart. After that restart a new
+install runs in the `thread` UI style; `/theme style` changes it.
+
 To pin a release, name it: `ceulen-dsh@0.2.20`.
 
 ### Install a release tarball
@@ -159,6 +164,9 @@ not hot-reload.
 ### First run
 
 1. Follow the TUI's first-run setup, or run `/setup`.
+   When the notice "Ceulen set up dsh-tui … Restart the TUI to load it" shows
+   (the footer keeps `restart to load Ceulen UI`), quit and start
+   `dsh --profile tui` once more.
 2. Add a provider and key with `/provider`, then pick a model with `/model`.
 3. Check the installation:
 
@@ -585,7 +593,7 @@ data shows as up to three rows above the prompt:
 | `/ceulen module off agentbar` | remove the panels and the band |
 
 Opening a panel automatically without interrupting your typing needs the
-[panel patch](#optional-tui-patches). Without it the panels stay on `Ctrl+B`.
+[panel patch](#tui-patches). Without it the panels stay on `Ctrl+B`.
 
 ### Dashboard
 
@@ -721,6 +729,7 @@ for itself.
 | `subagent.team.compactAt` | share of its context window (default `0.5`) at which an agent is compacted before its next task; `0` turns that off |
 | `subagent.team.stallMinutes` | minutes of silence (default `6`) after which a running agent is reported to the lead; `0` turns that off |
 | `subagent.team.deliverSeconds` | seconds (default `120`) after which an accepted, undelivered message shows as a problem; `0` turns that off |
+| `tui.autoPatch` | apply the bundle's [TUI patches](#tui-patches) when a TUI session starts and finds one missing (default `true`) |
 | `subagent.team.copyLinks` | ignored paths linked into an agent's own copy of the project (default `["node_modules"]`), relative to the repository top |
 | `subagent.presets` | picks a DSH preset per role, for example `{"scout": "ptc", "worker": "standard"}` |
 
@@ -1413,15 +1422,14 @@ here needs it, and outside a Herdr pane every Herdr feature stays off.
   headless in a pane split beside the caller, and the call returns its final
   text. The pane closes on success and stays open on failure.
 
-## Optional TUI patches
+## TUI patches
 
-Some behaviour lives in the TUI app itself and cannot be reached by a plugin.
-These scripts edit the **installed** `dsh-tui` copy. Each supports `apply`,
-`check` and `revert`:
-
-```sh
-node scripts/tui-<name>-patch.mjs apply
-```
+Some behaviour lives in the TUI app itself and cannot be reached by a plugin,
+so the bundle edits the **installed** `dsh-tui` copy. It does this by itself:
+a TUI session that starts and finds a patch missing applies it in the
+background and shows a notice; the footer keeps `restart to load Ceulen UI`
+until the TUI is restarted. The running session keeps the stock layout it
+started with, so the change shows after one restart.
 
 | Patch | What it changes |
 |---|---|
@@ -1430,13 +1438,44 @@ node scripts/tui-<name>-patch.mjs apply
 | `toolname` | renders acronym tool names correctly (`fff` instead of `Fff_grep`) |
 | `plan` | bare `/plan` toggles, "implement in a new session" opens a real new session, the footer names plan mode, and the plan-review and question cards fit the screen (with a todo band up, Keep planning, the answer row and the key hint stay visible, and a short plan leaves no blank block) |
 | `effort` | remembers the reasoning effort per model instead of one level for all |
-| `style` | adds the `skins` and `thread` UI styles (`/theme style …`). After a ceulen-dsh update, run `apply` again: it refreshes the style files in place |
+| `style` | adds the `skins` and `thread` UI styles (`/theme style …`) |
 | `usage` | keeps every usage window visible in the footer |
 | `panel` | lets side panels open without taking keyboard focus |
 
-A `dsh-tui` upgrade reverts all of them without notice, so apply them again
-after every upgrade. `/ceulen doctor` reports the state of the UI patches, and
-each script's `check` exits non-zero when its patch is missing.
+When it runs:
+
+- **After the first install.** A new install also starts in the `thread`
+  style. A style you chose earlier is never changed, and colours stay with
+  the theme (`/theme ceulen-ink` gives the thread colours).
+- **After a `ceulen-dsh` update** that changed a patch.
+- **After pnpm put the stock files back**, which a `dsh-tui` upgrade does.
+
+A patch the bundle cannot apply (a `dsh-tui` version it was not checked
+against) is named once in a notice and in `/ceulen doctor`, and left alone
+until `dsh-tui` or the bundle changes. The rest still apply.
+
+To run it by hand, from the installed package
+(`~/.dsh/profiles/tui/node_modules/ceulen-dsh`) or a checkout:
+
+```sh
+node scripts/tui-patches.mjs apply    # every patch that is missing
+node scripts/tui-patches.mjs check    # exit 1 when one is missing
+node scripts/tui-patches.mjs revert   # back to the stock dsh-tui
+```
+
+Add `--tui <dir>` for a `dsh-tui` outside the `tui` profile. Each patch also
+has its own script with the same three actions
+(`node scripts/tui-<name>-patch.mjs apply`).
+
+To keep the stock TUI, set `tui.autoPatch` to `false` in
+`~/.dsh/ceulen/settings.json` and run `revert` once. With the setting on, the
+next start applies the patches again.
+
+The patched files are copies of their own. pnpm fills `node_modules` with hard
+links into its store, and a patch written through such a link changed the
+store too; the next install that touched `dsh-tui` then restored the stock
+files in every profile. Releases up to 0.2.20 wrote that way, which is why a
+patch could vanish after `dsh plugin add`.
 
 `check` proves the edits are in place, not that the result looks right. For
 the question cards, a headless render checks the layout itself:
@@ -1447,7 +1486,8 @@ node scripts/tui-question-fit-smoke.mjs   # 0 fits, 1 a card overflows, 2 cannot
 
 It draws both cards under a todo band in a virtual terminal and fails when a
 button, the answer row or the key hint falls off screen. The `dsh-update` skill
-runs it after every patch pass. For the
+runs it after every patch pass. `/ceulen doctor` reports the state of every
+patch. For the
 separate `dsh-fff` plugin, `scripts/fff-search-patch.mjs` adds ignore-aware
 filename indexing with ripgrep.
 

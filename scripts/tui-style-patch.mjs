@@ -2,9 +2,10 @@
 /** UI layouts for dsh-tui 0.19.0/0.20.0/0.20.1/0.20.2. Usage: apply|check|revert [--tui <dir>].
  *  The skins layout lives in scripts/tui-style-skins.js (after hellosverre/claude-skins, MIT);
  *  the thread layout in scripts/tui-style-thread.js. */
-import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, unlinkSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { writeDetached } from './tui-patch-fs.mjs'
 
 const PREFS = 'lib/types/uiStyle.js'
 const SKINS = 'lib/types/uiStyleSkins.js'
@@ -441,7 +442,7 @@ try {
   const swapsPatched = swaps.every(([file, , patched]) => count(sources.get(file), patched) === 1)
   const stale = !applied && swapsPatched && prefs === UI_STYLE && created.every(([file]) => existsSync(join(root, file)))
   if (action === 'apply' && stale) {
-    for (const [file, text] of created) writeFileSync(join(root, file), text)
+    for (const [file, text] of created) writeDetached(join(root, file), text)
     console.log('UI style patch refreshed on dsh-tui ' + version + '. Restart the TUI.')
     process.exit(0)
   }
@@ -461,11 +462,11 @@ try {
     if (count(source, from) !== 1) fail(file + ': anchor must match exactly once. Nothing written.')
     sources.set(file, source.replace(from, action === 'apply' ? patched : original))
   }
-  for (const [file, source] of sources) writeFileSync(join(root, file), source)
-  for (const [file, text] of created) {
-    if (action === 'apply') writeFileSync(join(root, file), text)
-    else if (existsSync(join(root, file))) unlinkSync(join(root, file))
-  }
+  // A TUI may start while this runs. The vendor files import the style modules,
+  // so the modules exist before the first import of them and outlive the last.
+  if (action === 'apply') for (const [file, text] of created) writeDetached(join(root, file), text)
+  for (const [file, source] of sources) writeDetached(join(root, file), source)
+  if (action === 'revert') for (const [file] of created) if (existsSync(join(root, file))) unlinkSync(join(root, file))
   console.log('UI style patch ' + (action === 'apply' ? 'applied' : 'reverted') + ' on dsh-tui ' + version + '.')
 } catch (error) {
   fail(String(error))

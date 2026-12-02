@@ -109,7 +109,7 @@ Then, inside the session:
   /ceulen          bundle version and module status
   /ceulen-config   full-screen settings panel
 
-Optional dsh-tui transcript row for reviewer notes (re-apply after every dsh-tui
-upgrade; skip if you do not use the advisor):
-  node "$dsh_home/profiles/$profile/node_modules/ceulen-dsh/scripts/tui-advisor-patch.mjs" apply
+The first start applies Ceulen's dsh-tui patches (UI styles, plan cards, advisor
+row) and asks for one more restart. To apply them now instead:
+  node "$dsh_home/profiles/$profile/node_modules/ceulen-dsh/scripts/tui-patches.mjs" apply --tui "$dsh_home/profiles/$profile/node_modules/@deepseek-harness-tui/dsh-tui"
 EOF
