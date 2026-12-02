@@ -12,6 +12,15 @@ turn off.
 
 [All versions](#changelog) · [release pages](https://github.com/VietDo1804/Ceulen-DSH/releases)
 
+### 0.2.22 — 2 Dec 2026
+
+| | |
+|---|---|
+| **Fixed: `web_interact` on pages that stream their content** | On a Next.js route with `loading.tsx` the first step ran while the page still showed its loading state: a click failed with `element not visible (zero size)` and a read returned the skeleton. A step now waits for the streamed content, and `click`, `hover` and `type` wait up to five seconds for a visible element. `press` takes chords such as `Control+k`. [Web tools](#web-tools) |
+| **New: orchestrator plans run in parallel waves** | A plan pins the interface two tasks share under `Contract points`, so both sides start in the same wave, and opens `Delivery` with `Live: …` or `Not live: …`. The advisor and the reviewers no longer add work nobody asked for, and a changed page is looked at before it is accepted. [Orchestrator mode](#orchestrator-mode) |
+| **New: `grove` page preset, a wider `launch`** | `grove` is a page for plugins, open-source projects and agent toolkits. `launch` now runs 1320px wide with the nav bar edge to edge. [Pages and explainers](#pages-and-explainers-ux_kit) |
+| **New: layout checks from DESIGN.md** | `ux_audit` reads a `## Audit parts` block and checks the content width, the parts that make the preset, and a nav bar that should reach the page edges. [Pages and explainers](#pages-and-explainers-ux_kit) |
+
 ### 0.2.21 — 2 Dec 2026
 
 | | |
@@ -121,7 +130,7 @@ in the TUI app, so the bundle applies its [TUI patches](#tui-patches) to the
 installed `dsh-tui` and a notice asks for one restart. After that restart a new
 install runs in the `thread` UI style; `/theme style` changes it.
 
-To pin a release, name it: `ceulen-dsh@0.2.21`.
+To pin a release, name it: `ceulen-dsh@0.2.22`.
 
 ### Install a release tarball
 
@@ -131,7 +140,7 @@ then:
 
 ```sh
 npm install -g @deepseek-ai/dsh@0.2.2-rc.5
-dsh plugin --profile tui add @deepseek-harness-tui/dsh-tui@0.20.2 file:/absolute/path/to/ceulen-dsh-0.2.21.tgz
+dsh plugin --profile tui add @deepseek-harness-tui/dsh-tui@0.20.2 file:/absolute/path/to/ceulen-dsh-0.2.22.tgz
 dsh --profile tui
 ```
 
@@ -148,13 +157,13 @@ npm ci --include=dev
 ./release/build.sh
 
 # Install BOTH the TUI app and this bundle into a new profile.
-./release/install.sh --profile tui --with-tui --tarball "$PWD/release/ceulen-dsh-0.2.21.tgz"
+./release/install.sh --profile tui --with-tui --tarball "$PWD/release/ceulen-dsh-0.2.22.tgz"
 dsh --profile tui
 ```
 
 The installer creates the profile under `${DSH_HOME:-$HOME/.dsh}/profiles/tui`
 and does not replace an existing profile's settings. To share the build, send
-`release/ceulen-dsh-0.2.21.tgz`; the other machine needs no clone and no build.
+`release/ceulen-dsh-0.2.22.tgz`; the other machine needs no clone and no build.
 
 ### Develop from a checkout
 
@@ -184,7 +193,7 @@ not hot-reload.
 /ceulen doctor   # compatibility and optional-backend diagnostics
 ```
 
-`/ceulen` shows the release line (`ceulen-dsh 0.2.21 (stable)`), the pinned
+`/ceulen` shows the release line (`ceulen-dsh 0.2.22 (stable)`), the pinned
 Ceulen version, and which modules are mounted. The bundle composes 34 rows.
 
 ### Update
@@ -202,7 +211,7 @@ again to load it; plugin code is not hot-reloaded. Settings and sessions are kep
 From a terminal it is one command as well, with the version written out:
 
 ```sh
-dsh plugin --profile tui add ceulen-dsh@0.2.21
+dsh plugin --profile tui add ceulen-dsh@0.2.22
 ```
 
 `/ceulen upgrade` prints that line with your profile and the current version.
@@ -216,7 +225,7 @@ and `--apply` says so instead of changing where the bundle comes from.
 
 ### Release line
 
-`package.json` carries this bundle's own version (`0.2.21`) plus
+`package.json` carries this bundle's own version (`0.2.22`) plus
 `release: { line: "stable", distTag: "stable" }`. The upstream Ceulen version it
 tracks lives in `upstream.lock.json` (`0.31.0`). The update check follows the
 `stable` npm dist-tag only, and reports `unknown` when that tag is missing
@@ -1107,7 +1116,7 @@ search needs a key. `/web-status` shows which parts are ready.
 | `web_search`, `web_fetch` | DSH's own tools, with two more providers behind them: Brave for search, and a fetch that asks DeepSeek for the page as Markdown and falls back to plain HTTP. |
 | `web_status`, `/web-status` | Says which of these are ready on this machine, and for the ones that are not, what is missing. |
 
-Three things to know about them:
+Four things to know about them:
 
 - **They work on what you are building.** Capture and interaction open public
   sites, `localhost` and LAN dev servers, and `file://` pages inside the
@@ -1116,6 +1125,13 @@ Three things to know about them:
 - **They stay inside their lane.** `web_extract`, `web_map` and the fetch
   fallback refuse addresses that are not public. Capture refuses link-local and
   reserved addresses and any file outside the session's folder.
+- **A step waits for the page, not for `load`.** A page that streams its
+  content (a Next.js route with `loading.tsx`) still shows its loading state
+  when `load` fires. Each `web_interact` step first waits for that content,
+  and `click`, `hover` and `type` wait up to five seconds for a visible
+  element that has stopped moving; one that stays hidden is reported with
+  what hides it. `press` takes a named key, one character, or a chord such
+  as `Control+k`.
 - **A page can be kept open on DeepSeek flash routes.** There `web_interact`
   takes `session: "name"`: the next call continues on the same page, signed in
   and scrolled where it was, until `close: true` or ten idle minutes. Those
@@ -1596,6 +1612,55 @@ For the stock behaviour, add this to your profile's `cordis.patch.yml`:
 
 Each version has a tarball and checksums on its
 [release page](https://github.com/VietDo1804/Ceulen-DSH/releases), where one exists.
+
+### 0.2.22 — 2 Dec 2026
+
+`web_interact` works on pages that stream their content, orchestrator plans
+run in parallel waves, and `ux_audit` checks a page's layout against its
+DESIGN.md.
+
+- **Fixed: `web_interact` ran its steps before the page was there.** See
+  [Web tools](#web-tools).
+  - A Next.js route with `loading.tsx` keeps its real content in a hidden
+    element for 200–400 ms after `load`. In that time a click failed with
+    `element not visible (zero size)`, `wait_for` passed on the hidden copy,
+    and `evaluate` and the screenshot showed the loading state.
+  - A navigation and each step now wait, for at most three seconds, until
+    that content is in place. A page that does not stream waits for nothing.
+  - `click`, `hover` and `type` wait up to five seconds for an element that
+    is visible and has stopped moving, and take the first visible match when
+    a selector has several. A selector that matches nothing therefore takes
+    five seconds to fail.
+  - An element that stays hidden is reported with what hides it
+    (`its ancestor <div.drawer> is display:none`).
+  - A failed call opens with `step 3 of 5 failed`.
+- **New: key chords in `press`.** `Control+k`, `Shift+Tab`, `Meta+a`; they
+  were refused as unsupported keys.
+- **New: orchestrator plans run in parallel waves.** See
+  [Orchestrator mode](#orchestrator-mode).
+  - A task names what it waits for (`Needs`), and the interface two tasks
+    share is pinned under `Contract points`, so both sides start in the same
+    wave. The plan card shows the shape (`4 tasks in 2 waves, up to 2 at
+    once`).
+  - `Delivery` is a required heading that opens with `Live: …` or
+    `Not live: …`; the card shows it and the final report starts with it.
+  - The advisor may not add work to a plan. A reviewer marks each point
+    `breaks:` or `beyond:`; the lead fixes the first kind and lists the
+    second under "Your call".
+  - A worker that changes markup or styles runs `ux_audit`, and the next
+    tester looks at the changed page at 1280 and 390 pixels before it is
+    accepted.
+  - Checkpoint findings no longer come from the wording of a worker's
+    report.
+- **New: `grove` page preset** for plugins, open-source projects and agent
+  toolkits, and **`launch` is 1320px wide** with its nav bar edge to edge.
+  See [Pages and explainers](#pages-and-explainers-ux_kit).
+- **New: `ux_audit` layout checks from DESIGN.md.** A `## Audit parts` block
+  turns on `content-width`, `preset-signature` (the parts that make the
+  preset: a selector, a colour band, a tilted block) and `nav-edge`.
+  `kit-unused` names a kit script that is loaded and not used.
+- **Changed:** `uneven-columns` no longer suggests making a column sticky,
+  and `clipped-text` skips `aria-hidden` decoration.
 
 ### 0.2.21 — 2 Dec 2026
 
