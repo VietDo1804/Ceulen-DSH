@@ -248,21 +248,47 @@ How a run goes:
    request it can read two ways, becomes a question to you. It does not guess.
 2. **Plan.** It writes `.dsh/plans/<date>-<task>.md` (for example
    `2026-11-23-login-form.md`) with `Goal`, `Scope` (and what is out of
-   scope), `Tasks` (`T1`, `T2`, … with owner, write scope, check and wave),
-   `Acceptance` and `Assumptions`. It submits the plan by mirroring the tasks
-   on its board.
+   scope), `Tasks` (`T1`, `T2`, … with owner, write scope, check, wave and
+   what the task needs from an earlier one), `Acceptance`, `Delivery` and
+   `Assumptions`. It submits the plan by mirroring the tasks on its board.
+
+   `Delivery` opens with one line: `Live: <where you will see the result when
+   the run ends>` or `Not live: <what is left, and who does it>`. When you
+   named a place (a URL, a running service), getting the result there is part
+   of the task; what stands in the way is a question to you before the plan.
+
+   Waves are planned for work side by side. Tasks that only meet at an
+   interface (backend and frontend, service and client) share a wave, and the
+   plan pins that interface under `Contract points`: exact names, types, one
+   example, who provides it and who consumes it. You approve those with the
+   plan. A worker task in a later wave has to name the product it waits for
+   (`T1: generated client`); a plan that leaves that out goes back to the lead
+   before you see it.
 3. **The advisor reads it.** When an advisor route is set, a second model
    checks the plan against what you asked. Its points go back to the lead
-   once; the lead fixes the plan or answers them.
+   once; the lead fixes the plan or answers them. The advisor may not add
+   work: an idea beyond your request (hardening, limits, wider tests) is
+   marked optional, skips the lead and waits for you on the card.
 4. **You approve.** The whole plan appears on the plan review card, with what
-   the advisor still holds open at the top. Choose **Approve**, or **Keep
-   planning** with feedback that goes back to the lead.
-5. **Contract.** When tasks must fit together, the lead pins the interfaces in
-   `contracts/<task>/contract.md` (the `contract-first` skill).
+   the advisor still holds open at the top. The question line carries the
+   `Delivery` line and how the waves run (`5 tasks in 2 waves, up to 3 at
+   once`). Choose **Approve**, or
+   **Keep planning** with feedback that goes back to the lead.
+5. **Contract.** When tasks must fit together, the lead writes the plan's
+   contract points out in `contracts/<task>/contract.md` (the `contract-first`
+   skill). A contract point that has to change is a plan change.
 6. **Dispatch.** It briefs the children and sends each wave in parallel.
 7. **Checkpoint.** When a wave settles, it reads every report, then accepts,
-   corrects or takes over.
-8. **Report.** It tells you what was built and how it was checked.
+   corrects or takes over. A task that changed what you see (markup,
+   components, styles) is accepted only after a tester has looked at
+   screenshots of it in use: the harness adds that look to the next tester
+   brief and reminds the lead while the page is unseen. Its worker runs
+   `ux_audit` and may not hand off a control in the browser's default style. A review finding is fixed when the
+   result does not do what the plan says; anything beyond the plan is not
+   scheduled.
+8. **Report.** It opens with where the result stands (live where you expect
+   it, or what is left), then what was built and how it was checked, and
+   lists under "Your call" the findings that go beyond the plan.
 
 Eight parts of this are enforced by the harness, not left to the prompt:
 

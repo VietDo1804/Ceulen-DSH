@@ -18,7 +18,14 @@ The method pays off at two or more parties that must fit.
 In orchestrator mode the plan comes first: the user approves `.dsh/plans/<date>-<task>.md`
 before any contract is written, and the contract only pins how that plan's tasks
 fit together. A party is a plan task (`T1`, `T2`, …); the contract adds no work
-the plan does not list.
+the plan does not list. The plan's `## Contract points` (C1, C2, …) are what the
+user agreed to: §3 writes each of them out in full and changes none. A point
+that turns out wrong is a plan change, not an edit here.
+
+Parties that only meet at a shared interface run in the SAME wave, each against
+the contract. A later wave is for a party that needs another party's product
+(generated code, an applied migration, data it reads). When several parties
+need one small thing first, that thing is its own small party in wave 1.
 
 ## Who does what
 

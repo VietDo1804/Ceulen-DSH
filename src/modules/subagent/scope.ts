@@ -12,7 +12,7 @@
  * confidence: a Scope with no recognisable path is not judged, and a report
  * without a CHANGED line is named as such rather than assumed clean.
  */
-import { existsSync } from 'node:fs'
+import { existsSync, statSync } from 'node:fs'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
 
 export interface ScopeRule {
@@ -24,11 +24,15 @@ export interface ScopeRule {
   readonly deny: readonly string[]
 }
 
-const LABEL = (name: string): RegExp => new RegExp(`^[\\s>*#-]*(?:\\*\\*|__)?${name}(?:\\*\\*|__)?\\s*:(?:\\*\\*|__)?[ \\t]*(.*)$`, 'im')
+/** A short aside between a label and its colon: `CHECKS (all run by me):`. */
+export const ASIDE = '(?:[ \\t]*\\([^)\\n]{0,80}\\))?'
+/** A label written as a heading of its own, with no colon: `**CHECKS**`, `## CHANGED`. */
+export const HEADED = (name: string): string => `^[\\s>-]*(?:#{1,6}[ \\t]*|\\*\\*|__)${name}(?:\\*\\*|__)?[ \\t]*$`
+const LABEL = (name: string): RegExp => new RegExp(`^[\\s>*#-]*(?:\\*\\*|__)?${name}(?:\\*\\*|__)?${ASIDE}\\s*:(?:\\*\\*|__)?[ \\t]*(.*)$|${HEADED(name)}`, 'im')
 const SCOPE = LABEL('Scope')
 /** The line that opens the next labelled field of a brief (`Acceptance:`) or of a report (`CHECKS:`). */
 const BRIEF_LABEL = /^[\s>*#-]*(?:\*\*|__)?[A-Z][A-Za-z ]{1,24}(?:\*\*|__)?\s*:/
-const REPORT_LABEL = /^[\s>*#-]*(?:\*\*|__)?[A-Z]{4,}(?:\*\*|__)?\s*:/
+const REPORT_LABEL = new RegExp(`^[\\s>*#-]*(?:\\*\\*|__)?[A-Z]{4,}(?:\\*\\*|__)?${ASIDE}\\s*:|${HEADED('[A-Z]{4,}')}`)
 const EXCLUDE = /\b(?:except|excluding|exclude[sd]?|exclusions?|not|without|but\s+not|leave|do\s+not\s+touch|don't\s+touch|never)\b/i
 const READ_ONLY = /\bread[- ]only\b/i
 
@@ -37,8 +41,8 @@ const clean = (token: string): string => token.replace(/^[`"'(<[]+|[`"')>\],;:.]
 /** Files at a project's root that have no extension to be known by. */
 const BARE_FILES = /^(?:Dockerfile|Containerfile|Makefile|GNUmakefile|Rakefile|Gemfile|Procfile|Brewfile|Pipfile|Podfile|Fastfile|Justfile|justfile|Jenkinsfile|Vagrantfile|Caddyfile|Tiltfile|LICENSE|LICENCE|NOTICE|README|CHANGELOG|CODEOWNERS|AUTHORS|COPYING|VERSION)$/
 
-/** The characters a path is written in. */
-const PATH_CHARS = /^[\w@.\-/*+[\]{}~]+$/
+/** The characters a path is written in; brackets for a route group (`app/(shop)/page.tsx`). */
+const PATH_CHARS = /^[\w@.\-/*+[\]{}~()]+$/
 
 /** A token that names a file, a directory or a glob — not a word, a number or a budget. */
 function pathLike(token: string): boolean {
@@ -90,12 +94,78 @@ export function parseChanged(report: string): string[] | undefined {
   for (const match of report.matchAll(pattern)) last = match
   if (last === undefined) return undefined
   const block = fieldBlock(LABEL('CHANGED'), report.slice(last.index), REPORT_LABEL) ?? ''
+  const lines = block.split('\n')
+  // Under a list, a line that is no item is a remark ("No other files touched (… public/deals.js is T1's)").
+  const listed = lines.some(line => ITEM.test(line))
   const files = new Set<string>()
-  for (const raw of block.split(/[\s,]+/)) {
-    const token = clean(raw)
-    if (pathLike(token) && !token.includes('*')) files.add(token)
-  }
+  lines.forEach((line, index) => {
+    if (listed && index > 0 && !ITEM.test(line)) return
+    for (const path of linePaths(line)) files.add(path)
+  })
   return [...files]
+}
+
+const ITEM = /^\s*(?:[-*•]|\d+[.)])\s+/
+const DASH = /^(?:[—–-]|--)$/
+const JOINER = /^(?:and|or|plus|và|&|\+)$/i
+
+/** A line without its asides: `src/b.ts (new)`. A bracket inside a path (`app/(shop)/page.tsx`) stays. */
+function withoutAsides(line: string): string {
+  let text = ''
+  let depth = 0
+  for (let index = 0; index < line.length; index++) {
+    const char = line[index]!
+    if (depth === 0) {
+      if (char === '(' && (index === 0 || /\s/.test(line[index - 1]!))) depth = 1
+      else text += char
+    } else if (char === '(') depth += 1
+    else if (char === ')') depth -= 1
+  }
+  // An aside that never closes runs to the end of the line.
+  return text
+}
+
+/**
+ * The files one line of a CHANGED block names. Reports describe each file
+ * after naming it (`public/app.js — clears input.value, sets a.download`),
+ * and those words read as paths: two 2026-12-02 runs got "reports changes
+ * outside its Scope: .tab, .grid, input.value, is-active/aria-pressed". What
+ * follows a path and a dash or a colon is description, and so is a run of
+ * plain words after a path; one word (`src/a.ts new, src/b.ts edited`) is a
+ * note on that file.
+ */
+function linePaths(line: string): string[] {
+  const paths: string[] = []
+  let seen = false
+  for (const segment of withoutAsides(line.replace(ITEM, '')).replace(/[—–]/g, ' — ').split(/[,;]/)) {
+    let named = false
+    let words = 0
+    for (const raw of segment.split(/\s+/)) {
+      if (raw === '') continue
+      if (DASH.test(raw)) {
+        if (seen) return paths
+        continue
+      }
+      // A name in bold: `**src/a.ts**`, `**src/a.ts:**`.
+      const token = clean(raw.replace(/^\*\*(.+?):?\*\*(:?)$/, '$1$2'))
+      if (pathLike(token) && !(named && words > 0)) {
+        if (!token.includes('*')) paths.push(token)
+        seen = true
+        named = true
+        // `src/b.ts: validation`
+        if (/:[`*_"')\]]*$/.test(raw)) return paths
+        continue
+      }
+      if (!named) continue
+      if (JOINER.test(token)) {
+        words = 0
+        continue
+      }
+      words += 1
+      if (words > 1) return paths
+    }
+  }
+  return paths
 }
 
 /**
@@ -221,6 +291,8 @@ export interface ScopedChild {
   /** The handoff status, and whether the report had a CHECKS line. */
   readonly status?: string
   readonly checks?: boolean
+  /** The report names a look at the rendered page. */
+  readonly looked?: boolean
 }
 
 const LIST_CAP = 8
@@ -240,6 +312,58 @@ export function checkFindings(children: readonly ScopedChild[]): string[] {
     .map(child => `${who(child)} reported STATUS: done with no CHECKS line: ask it for each command and its counts with \`send_message\`; it still has them. Do not rerun the checks yourself`)
 }
 
+/** A file that is what the user sees: markup, a component, a stylesheet. */
+export const UI_FILE = /\.(?:tsx|jsx|vue|svelte|astro|html?|css|scss|sass|less)$/i
+/** The same, named inside a brief's Scope line. */
+export const UI_SCOPE = /\.(?:tsx|jsx|vue|svelte|astro|html?|css|scss|sass|less)(?![\w.])/i
+
+/** The files of a report that are what the user sees. */
+export const uiFiles = (changed: readonly string[] | undefined): string[] => (changed ?? []).map(path => path.trim().replace(/^`|`$/g, '')).filter(path => UI_FILE.test(path))
+
+/**
+ * Work that changed what the user sees and that nobody has looked at yet.
+ * A 2026-12-02 run accepted a page on a passing functional test; the first
+ * person to see it was the user, who sent it back. The same day a worker told
+ * to "look at the page" asserted on the DOM through the browser tool and
+ * handed off a native file input and an unstyled button: a look is someone
+ * who can see a screenshot, so it goes to a tester, whose brief the harness
+ * extends. `unseen` holds agent name and files from the waves before.
+ */
+export function uiFindings(children: readonly ScopedChild[], unseen: ReadonlyMap<string, readonly string[]> = new Map()): string[] {
+  const findings: string[] = []
+  const fresh = new Set<string>()
+  for (const child of children) {
+    const ui = child.role === 'worker' ? uiFiles(child.changed) : []
+    if (ui.length === 0) continue
+    fresh.add(child.name ?? child.label)
+    findings.push(`${who(child)} changed what the user sees (${list(ui)}), and nobody has looked at it yet: give a tester the look before you accept this task (the harness adds the instructions to the next tester brief). A passing functional test or a DOM check is not that look${child.looked === true ? '' : '. Its report names no `ux_audit` run either: ask it for one'}`)
+  }
+  const waiting = [...unseen].filter(([name]) => !fresh.has(name))
+  if (waiting.length > 0 && children.some(child => child.role === 'tester')) {
+    findings.push(`Still not looked at: ${waiting.map(([name, files]) => `${name} (${list(files)})`).join('; ')}. The tester's report has no \`look\` line for it: have a tester take the screenshots before you report`)
+  }
+  return findings
+}
+
+/** Throwaway files: a check script, a screenshot, a browser profile. No Scope has to name them. */
+const SCRATCH = /(?:^|\/)\.scratch\//
+const OWN = /(?:^|\/)\.(?:dsh|scratch)\//
+
+/**
+ * A reported path that can be a file of this project: it is there, or the
+ * directory it names is (a deleted file). A word that only reads as a path
+ * (`functions/objects`, `input.value`) is neither. Without a project
+ * directory to look in, every path counts.
+ */
+function real(path: string, cwd: string | undefined, base: string | undefined): boolean {
+  const root = base ?? cwd
+  if (root === undefined || !existsSync(root)) return true
+  const absolute = isAbsolute(path) ? path : resolve(root, path)
+  if (existsSync(absolute)) return true
+  const parent = resolve(absolute, '..')
+  return path.includes('/') && parent !== resolve(root) && existsSync(parent)
+}
+
 /**
  * What the reports of one wave say against their briefs. `cwd` and `base`
  * bring absolute and relative spellings of one file together.
@@ -253,7 +377,7 @@ export function reportFindings(children: readonly ScopedChild[], cwd?: string, b
     for (const path of changed) writers.set(path, [...(writers.get(path) ?? []), who(child)])
     if (child.scope === undefined || changed.length === 0) continue
     const rule: ScopeRule = { readOnly: child.scope.readOnly, allow: child.scope.allow.map(path => normalizePath(path, cwd, base)), deny: child.scope.deny.map(path => normalizePath(path, cwd, base)) }
-    const outside = changed.filter(path => !inScope(path, rule))
+    const outside = changed.filter(path => !inScope(path, rule) && !SCRATCH.test(path) && real(path, cwd, base))
     if (outside.length === 0) continue
     findings.push(rule.readOnly
       ? `${who(child)} had a read-only Scope and reports changes: ${list(outside)}`
@@ -266,11 +390,28 @@ export function reportFindings(children: readonly ScopedChild[], cwd?: string, b
   return findings
 }
 
-/** Files the working tree shows changed in the wave that no report names. */
+const isDirectory = (path: string): boolean => {
+  try {
+    return statSync(path).isDirectory()
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Files the working tree shows changed in the wave that no report names.
+ * A report may name a directory for what it holds: a tester that wrote
+ * `.scratch/chrome-profile/` was told of 165 files nobody had listed
+ * (2026-12-02), and the lead spent a turn on a browser cache.
+ */
 export function unreported(actual: readonly string[], children: readonly ScopedChild[], cwd?: string, base?: string): string[] {
   const reported = new Set(children.flatMap(child => [...(child.changed ?? []), ...(child.words ?? [])].map(path => normalizePath(path, cwd, base))))
-  // The plan, the board and the contract under .dsh are the lead's own writes.
-  return actual.filter(path => !reported.has(path) && !path.startsWith('.dsh/') && !path.includes('/.dsh/'))
+  const dirs = children
+    .flatMap(child => (child.changed ?? []).filter(path => path.endsWith('/') || (cwd !== undefined && isDirectory(resolve(cwd, path)))))
+    .map(path => normalizePath(path, cwd, base).replace(/\/+$/, ''))
+    .filter(dir => dir !== '' && dir !== '.')
+  // The plan, the board and the contract under .dsh are the lead's own writes; .scratch is nobody's product.
+  return actual.filter(path => !reported.has(path) && !OWN.test(path) && !dirs.some(dir => path.startsWith(`${dir}/`)))
 }
 
 export function scopeLines(findings: readonly string[]): string[] {
