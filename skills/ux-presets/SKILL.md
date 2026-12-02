@@ -58,6 +58,7 @@ in "sidebar", "kho" is not in "khoảng", "báo chí" is not in "thông báo"). 
 | `bauhaus` | school, trường học, đại học, workshop, course, khoá học, khóa học, class, lớp học, museum, bảo tàng, studio, education, giáo dục |
 | `nature` | farm, food, thực phẩm, rau, organic, wellness, spa, yoga, garden, vườn, eco, sustainability, community, cộng đồng |
 | `neubrutalism` | developer, dev tool, api, sdk, cli, startup, launch, hackathon, indie, creator |
+| `grove` | plugin, plugins, plug-in, toolkit, open source, open-source, mã nguồn mở, coding agent, ai agent, agent toolkit, harness, browser extension, vs code extension, framework, devtool, devtools |
 | `civic` | government, chính phủ, public service, dịch vụ công, council, ủy ban, uỷ ban, city, thành phố, permit, giấy phép, licence, license, tax, thuế, application, hồ sơ, form, biểu mẫu, đăng ký, đăng kí |
 | `launch` | landing page, landing, marketing, waitlist, saas, ra mắt, giới thiệu sản phẩm |
 | `swiss` | homepage, trang chủ, portfolio |

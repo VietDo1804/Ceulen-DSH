@@ -352,6 +352,27 @@
       ]
     },
     {
+      "preset": "grove",
+      "words": [
+        "plugin",
+        "plugins",
+        "plug-in",
+        "toolkit",
+        "open source",
+        "open-source",
+        "mã nguồn mở",
+        "coding agent",
+        "ai agent",
+        "agent toolkit",
+        "harness",
+        "browser extension",
+        "vs code extension",
+        "framework",
+        "devtool",
+        "devtools"
+      ]
+    },
+    {
       "preset": "civic",
       "words": [
         "government",
@@ -850,6 +871,19 @@
         "accent": "marker",
         "on-accent": "ink",
         "link": "pen",
+        "rule": "rule"
+      }
+    },
+    "grove": {
+      "kind": "page",
+      "roles": {
+        "bg": "paper",
+        "surface": "sheet",
+        "text": "ink",
+        "muted": "ink-muted",
+        "accent": "lime",
+        "on-accent": "ink",
+        "link": "moss",
         "rule": "rule"
       }
     },

@@ -72,9 +72,17 @@ Numbers are 800 and tabular. No second family and no monospace.
 
 ## Layout
 
-Content 1120px wide. Sections, each laid out differently from the last:
+Wide, so the product fills the screen: every section's container is
+`min(var(--wrap), 100% - 2 * var(--gutter))`, at most 1320px with a 48px
+gutter on a laptop and 20px on a phone (`--wrap` and `--gutter` are in
+tokens.css). At 1440px that leaves 60px a side, not 130px. The nav is not
+inside that container: it runs edge to edge with `padding-inline: var(--gutter)`.
+Bands (the stage, the sheet band, the closing band) run the full width of the
+screen; only their content sits in the container.
 
-1. Nav: name, three links, one button.
+Sections, each laid out differently from the last:
+
+1. Nav: name, three links, one button, edge to edge.
 2. Hero: headline in 7 columns, the sentence and the action in 4, bottom-aligned.
 3. Stage: the product window, pulled up so it starts on paper and lands on brand.
 4. Proof: three numbers divided by ink rules, no cards.
@@ -84,6 +92,11 @@ Content 1120px wide. Sections, each laid out differently from the last:
 7. Pricing: three plans, the picked one in ink.
 8. Questions: heading left, `<details>` list right.
 9. Closing band on brand with the action again, then an ink footer.
+
+A section heading with a short sentence beside it keeps the two together:
+the sentence starts at the left edge of its own column, or sits right under
+the heading. Never push it to the far edge with a narrow `max-width` and
+`justify-self: end`, which leaves a hole in the middle of the row.
 
 On a phone everything stacks, the mock keeps four of its seven columns, and the
 note moves inside the window.
@@ -114,6 +127,8 @@ fills from where the pointer came in.
 - DON'T use a gradient, a glow, a blurred shadow or a stock illustration.
 - DON'T lay the features out as three identical cards in a row.
 - DON'T put brand behind body text other than the stage and the closing band.
+- DON'T narrow the container below the width under Layout: a 1120px page on a
+  1440px screen reads as a column floating in grey.
 
 ## Audit pairs
 
@@ -131,6 +146,22 @@ fills from where the pointer came in.
   { "fg": "#CFCBE3", "bg": "#1A1730", "label": "mist on ink", "size": 15, "role": "secondary" },
   { "fg": "#16603C", "bg": "#FDFCFF", "label": "ok tag on sheet", "weight": 700, "size": 13 }
 ]
+```
+
+## Audit parts
+
+`ux_audit` checks these on the rendered page at 1280px and wider: the content
+width, and the parts the signature cannot do without.
+
+```json
+{
+  "content": { "max": 1320, "gutter": 48 },
+  "parts": [
+    { "name": "stage", "band": "--brand", "before": 1.6, "say": "a full-width band in var(--brand) that starts within the first screen and a half, with the product window built in HTML sitting on it (pulled up so it starts on paper)" },
+    { "name": "note", "tilted": "--signal", "say": "one note in var(--signal), pinned to the top edge of the window and turned with transform: rotate(-3deg), saying the single thing to notice" },
+    { "name": "diagram", "selector": "figure[data-diagram]", "say": "how it works as <figure data-diagram><pre> lines such as `Write -> Sync: saved`, across the full width of the sheet band" }
+  ]
+}
 ```
 
 Original to this module.

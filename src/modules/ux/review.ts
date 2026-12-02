@@ -45,6 +45,8 @@ export interface RuntimeAudit {
   inconclusive?: string
   /** The page's stylesheet text was read for `:hover` rules that move things. */
   hoverChecked?: boolean
+  /** DESIGN.md named a content width or signature parts, and a wide viewport checked them. */
+  layoutChecked?: boolean
 }
 
 const DEFAULT_VIEWPORTS = [360, 390, 768, 1024, 1440, 1920]
@@ -161,6 +163,13 @@ export function pageChecks(): RuntimeFinding[] {
     const reasons = misfit.slice(0, 4).map((el) => `"${(el.querySelector('figcaption')?.textContent ?? el.getAttribute('data-chart') ?? '').trim().replace(/\s+/g, ' ').slice(0, 40)}": ${(el as HTMLElement).dataset.chartFit}`)
     add('medium', 'chart-fit', `${misfit.length}/${charts.length} chart(s) use a type that cannot show their data`, reasons.join(' | '))
   }
+
+  // A kit script the page loads and never calls: a diagram or chart the recipe
+  // asked for was left out (seen 2026-12-02: diagram.js and chart.js linked on
+  // a landing page with neither a figure nor a spark on it).
+  const loaded = (file: string): boolean => Array.from(document.scripts).some((script) => new RegExp(`(?:^|/)${file.replace('.', '\\.')}(?:[?#]|$)`).test(script.getAttribute('src') ?? ''))
+  if (loaded('diagram.js') && diagrams.length === 0) add('low', 'kit-unused', 'diagram.js is loaded but the page has no diagram', 'show how the subject works as `<figure data-diagram><pre>` lines such as `Write -> Sync: saved` (references/diagram.md): every product has a flow to show, from install to result')
+  if (loaded('chart.js') && charts.length === 0 && document.querySelector('[data-spark]') === null) add('low', 'kit-unused', 'chart.js is loaded but the page has no chart or spark', 'chart a real number from the brief with `<figure data-chart><pre>` lines (references/chart.md), or remove the script tag. Never invent a number to fill a chart')
 
   // A submit button that starts disabled cannot be asked what is missing: the
   // reader fills what they think is everything and is left guessing.
@@ -292,6 +301,8 @@ export function pageChecks(): RuntimeFinding[] {
     const style = getComputedStyle(el)
     if (!/(?:hidden|clip)/.test(style.overflowX)) return false
     if ((el.textContent ?? '').trim() === '') return false
+    // A marquee of repeated words is decoration, hidden from readers, and clips on purpose.
+    if (el.closest('[aria-hidden="true"]') !== null) return false
     // Text for screen readers only is a 1px box that clips on purpose.
     const box = el.getBoundingClientRect()
     if (box.width <= 2 || box.height <= 2) return false
@@ -357,13 +368,22 @@ export function pageChecks(): RuntimeFinding[] {
       const longest = columns.reduce((max, el) => (contentBottom(el) > contentBottom(max) ? el : max))
       const span = longest.getBoundingClientRect()
       const end = contentBottom(longest)
+      // In a bento grid a card below fills the space under a short one: the
+      // column ends where the lowest item in its own lane ends.
+      const laneEnd = (column: Element): number => {
+        const own = column.getBoundingClientRect()
+        return Math.max(...columns.filter((other) => other !== longest).filter((other) => {
+          const rect = other.getBoundingClientRect()
+          return rect.left < own.right - 1 && rect.right > own.left + 1
+        }).map(contentBottom))
+      }
       for (const column of columns) {
         if (column === longest || followsScroll(column)) continue
         const rect = column.getBoundingClientRect()
         const beside = rect.left >= span.right - 1 || rect.right <= span.left + 1
         const sameRow = rect.top < span.bottom && rect.bottom > span.top
         if (!beside || !sameRow) continue
-        const gap = end - contentBottom(column)
+        const gap = end - laneEnd(column)
         if (gap < 320 || gap < (end - span.top) * 0.3) continue
         holes++
         if (gap > worst) {
@@ -688,6 +708,185 @@ export async function vietnameseChecks(): Promise<RuntimeFinding[]> {
 }
 
 /* v8 ignore stop -- @preserve */
+
+/** One part a preset's signature cannot do without, as DESIGN.md's `## Audit parts` block names it. */
+export interface DesignPart {
+  name: string
+  /** What to build, said to the model when the part is missing. */
+  say: string
+  /** Present when at least `min` (default 1) visible elements match, starting within `before` screens if given. */
+  selector?: string
+  min?: number
+  /** A block in this token's colour, at least `width` of the page wide (default 1: edge to edge) and `height` px tall (default 120), starting within `before` screens (default 2). */
+  band?: string
+  width?: number
+  height?: number
+  before?: number
+  /** A tilted element in this token's colour. */
+  tilted?: string
+}
+
+/** What a preset asks of the rendered page beyond its colours. */
+export interface DesignSpec {
+  /** The content container: at most `max` px, with at least `gutter` px a side. */
+  content?: { max: number; gutter: number }
+  parts?: DesignPart[]
+}
+
+/**
+ * The JSON block under `## Audit parts` in DESIGN.md. Anything that does not
+ * parse or has the wrong shape is dropped: a project's own DESIGN.md is free
+ * text, and a check built from half a spec would fail pages for nothing.
+ */
+export function designSpec(design: string | undefined): DesignSpec | undefined {
+  const block = design === undefined ? undefined : /^##\s+Audit parts\s*\n[\s\S]*?```json\s*\n([\s\S]*?)```/m.exec(design)?.[1]
+  if (block === undefined) return undefined
+  let raw: unknown
+  try {
+    raw = JSON.parse(block)
+  } catch {
+    return undefined
+  }
+  if (raw === null || typeof raw !== 'object') return undefined
+  const { content, parts } = raw as { content?: { max?: unknown; gutter?: unknown }; parts?: unknown }
+  const spec: DesignSpec = {}
+  if (typeof content?.max === 'number' && typeof content.gutter === 'number' && content.max > 0 && content.gutter >= 0) spec.content = { max: content.max, gutter: content.gutter }
+  const text = (value: unknown): value is string => typeof value === 'string' && value.trim() !== ''
+  const token = (value: unknown): value is string => typeof value === 'string' && /^--[a-z0-9-]+$/i.test(value)
+  const kept = (Array.isArray(parts) ? parts : []).filter((part): part is DesignPart => {
+    if (part === null || typeof part !== 'object') return false
+    const { name, say, selector, band, tilted, min, before, width, height } = part as Record<string, unknown>
+    // Measures, when given, are positive numbers; a width is a share of the page.
+    const measure = (value: unknown, most = Infinity): boolean => value === undefined || (typeof value === 'number' && value > 0 && value <= most)
+    return text(name) && text(say) && [text(selector), token(band), token(tilted)].filter(Boolean).length === 1 &&
+      measure(min) && measure(before) && measure(width, 1) && measure(height)
+  })
+  if (kept.length > 0) spec.parts = kept
+  return spec.content === undefined && spec.parts === undefined ? undefined : spec
+}
+
+/**
+ * Runs in the page at wide viewports, self-contained like `pageChecks`; the
+ * spec comes in as a JSON argument. Measures how wide the content runs (the
+ * median width of what sits inside each full-width band) and looks for the
+ * signature parts DESIGN.md names. Seen 2026-12-02: two models built the same
+ * landing page, one at 1320px and one at 1180px, and the narrow one read as
+ * the weaker page even though its motion was better.
+ */
+export function layoutChecks(spec: DesignSpec): RuntimeFinding[] {
+  const findings: RuntimeFinding[] = []
+  // The page's own width: innerWidth counts a classic scrollbar, which no band can cover.
+  const vw = document.documentElement.clientWidth
+  const shown = (el: Element): boolean => {
+    const style = getComputedStyle(el)
+    return style.display !== 'none' && style.visibility !== 'hidden' && el.getClientRects().length > 0
+  }
+
+  if (spec.content !== undefined) {
+    const widths: number[] = []
+    const walk = (el: Element, depth: number): void => {
+      if (depth > 8) return
+      let left = Number.POSITIVE_INFINITY
+      let right = Number.NEGATIVE_INFINITY
+      for (const kid of Array.from(el.children)) {
+        if (['SCRIPT', 'STYLE', 'TEMPLATE', 'svg'].includes(kid.tagName) || !shown(kid)) continue
+        const style = getComputedStyle(kid)
+        if (style.position === 'absolute' || style.position === 'fixed') continue
+        const rect = kid.getBoundingClientRect()
+        if (rect.width <= 0 || rect.height <= 0) continue
+        if (rect.width >= vw - 2) {
+          walk(kid, depth + 1)
+          continue
+        }
+        left = Math.min(left, Math.max(rect.left, 0))
+        right = Math.max(right, Math.min(rect.right, vw))
+      }
+      if (right - left >= vw * 0.4) widths.push(right - left)
+    }
+    walk(document.body, 0)
+    if (widths.length > 0) {
+      widths.sort((a, b) => a - b)
+      const measured = Math.round(widths[Math.floor(widths.length / 2)]!)
+      const { max, gutter } = spec.content
+      const aim = Math.round(Math.min(max, vw - 2 * gutter))
+      if (measured < aim - 48) {
+        findings.push({
+          severity: 'medium',
+          check: 'content-width',
+          message: `the content runs ${measured}px wide at ${window.innerWidth}px, where DESIGN.md asks for ${aim}px: ${Math.round((vw - measured) / 2)}px of empty margin a side instead of ${Math.round((vw - aim) / 2)}px`,
+          detail: `give the container every section uses width: min(${max}px, 100% - ${2 * gutter}px) (tokens.css may name them --wrap and --gutter), and run the nav edge to edge inside the same gutter`,
+        })
+      }
+    }
+  }
+
+  const missing: DesignPart[] = []
+  for (const part of spec.parts ?? []) {
+    const token = part.band ?? part.tilted
+    let colour: string | undefined
+    if (token !== undefined) {
+      if (getComputedStyle(document.documentElement).getPropertyValue(token).trim() === '') continue
+      const probe = document.createElement('i')
+      probe.style.backgroundColor = `var(${token})`
+      document.body.append(probe)
+      colour = getComputedStyle(probe).backgroundColor
+      probe.remove()
+    }
+    let found = false
+    if (part.selector !== undefined) {
+      let matches: Element[] = []
+      try {
+        matches = Array.from(document.querySelectorAll(part.selector)).filter(shown)
+      } catch {
+        continue
+      }
+      const reach = part.before
+      if (reach !== undefined) matches = matches.filter((el) => el.getBoundingClientRect().top + window.scrollY < reach * window.innerHeight)
+      found = matches.length >= (part.min ?? 1)
+    } else if (part.band !== undefined) {
+      const limit = (part.before ?? 2) * window.innerHeight
+      // A part of the page is measured against the content, which stops growing at its max.
+      const wide = (part.width ?? 1) >= 1 ? vw - 2 : (part.width ?? 1) * Math.min(vw, spec.content?.max ?? vw)
+      let near: { name: string; width: number; top: number } | undefined
+      for (const el of Array.from(document.body.querySelectorAll('*'))) {
+        const rect = el.getBoundingClientRect()
+        if (rect.height < (part.height ?? 120) || getComputedStyle(el).backgroundColor !== colour || !shown(el)) continue
+        const top = rect.top + window.scrollY
+        if (rect.width >= wide && top < limit) {
+          found = true
+          break
+        }
+        if (near === undefined || rect.width > near.width) near = { name: el.tagName.toLowerCase() + (typeof el.className === 'string' && el.className.trim() !== '' ? `.${el.className.trim().split(/\s+/)[0]}` : ''), width: Math.round(rect.width), top: Math.round(top) }
+      }
+      // Say what was found instead, so the fix is not a guess.
+      if (!found && near !== undefined) {
+        const edge = wide >= vw - 2
+        const why = near.width < wide ? (edge ? `${near.width}px wide, not the full ${vw}px` : `${near.width}px wide, under the ${Math.round(wide)}px asked for`) : `it starts ${near.top}px down, below the first ${Math.round(limit)}px`
+        missing.push({ ...part, say: `${part.say}. var(${part.band}) fills ${near.name} now, but ${why}${edge ? ': run the band edge to edge (outside the container)' : ''}` })
+        continue
+      }
+    } else if (part.tilted !== undefined) {
+      found = Array.from(document.body.querySelectorAll('*')).some((el) => {
+        const style = getComputedStyle(el)
+        if (style.backgroundColor !== colour || !shown(el)) return false
+        const matrix = /^matrix\(([^)]+)\)$/.exec(style.transform)?.[1]?.split(',').map(Number)
+        const turned = matrix !== undefined && Math.abs(matrix[1] ?? 0) > 0.01
+        return turned || (style.rotate !== '' && style.rotate !== 'none' && Number.parseFloat(style.rotate) !== 0)
+      })
+    }
+    if (!found) missing.push(part)
+  }
+  if (missing.length > 0) {
+    findings.push({
+      severity: 'medium',
+      check: 'preset-signature',
+      message: `${missing.length} part(s) of this preset's signature are missing: ${missing.map((part) => part.name).join(', ')}. They are what makes the page this preset: build them, and do not finish with this finding`,
+      // Each part keeps its own words: a cap on the whole line cut the last parts off (seen with five missing).
+      detail: missing.map((part) => `${part.name}: ${part.say.slice(0, 480)}`).join(' | '),
+    })
+  }
+  return findings
+}
 
 /** The colours a page really shows, by how much of it they cover. */
 export function paletteChecks(): Array<{ hex: string; share: number; kind: 'surface' | 'text' }> {
@@ -1228,8 +1427,11 @@ export async function runRuntimeAudit(options: { url: string; cwd: string; viewp
   const merged = new Map<string, RuntimeFinding & { seenAt: number[] }>()
   const shots: Array<{ width: number; base64: string }> = []
   const wanted = new Set(screenshotWidths(viewports))
+  // Layout against DESIGN.md is judged where there is room to judge it.
+  const spec = designSpec(options.design)
 
   for (const width of viewports) {
+    const layout = spec !== undefined && width >= 1280
     let result: Awaited<ReturnType<typeof runInteraction>>
     try {
       result = await runInteraction({
@@ -1241,6 +1443,7 @@ export async function runRuntimeAudit(options: { url: string; cwd: string; viewp
           { evaluate: SCROLL_STEP, label: `scroll@${width}` },
           { evaluate: `(${pageChecks.toString()})()`, label: `checks@${width}` },
           { evaluate: `(${vietnameseChecks.toString()})()`, label: `vietnamese@${width}` },
+          ...(layout ? [{ evaluate: `(${layoutChecks.toString()})(${JSON.stringify(spec)})`, label: `layout@${width}` }] : []),
         ],
         waitForSec: 0.25,
         stepTimeoutMs: 30_000,
@@ -1259,9 +1462,11 @@ export async function runRuntimeAudit(options: { url: string; cwd: string; viewp
       throw new Error(`Runtime check failed at ${width}px: ${step?.error ?? 'no result returned'}`)
     }
     const vietnamese = result.outcomes[3]
+    const laidOut = layout ? result.outcomes[4] : undefined
     const found = [
       ...(Array.isArray(step.value) ? (step.value as RuntimeFinding[]) : []),
       ...(vietnamese?.ok === true && Array.isArray(vietnamese.value) ? (vietnamese.value as RuntimeFinding[]) : []),
+      ...(laidOut?.ok === true && Array.isArray(laidOut.value) ? (laidOut.value as RuntimeFinding[]) : []),
     ]
     const note = (finding: RuntimeFinding): void => {
       const key = `${finding.check}|${finding.message}`
@@ -1300,6 +1505,7 @@ export async function runRuntimeAudit(options: { url: string; cwd: string; viewp
     ...(pass.frames === undefined ? {} : { frames: pass.frames }),
     ...(pass.framesNote === undefined ? {} : { framesNote: pass.framesNote }),
     ...(options.css === undefined ? {} : { hoverChecked: true }),
+    ...(spec !== undefined && viewports.some((width) => width >= 1280) ? { layoutChecked: true } : {}),
   }
 }
 
@@ -1340,7 +1546,8 @@ export function formatRuntimeReport(audit: RuntimeAudit): string {
   lines.push('')
   const motionChecked = audit.motion === undefined ? '' : 'jank-prone motion, overflow during motion, arrivals on scroll, chart time labels, what a novalidate form says to an empty submit, '
   const hoverChecked = audit.hoverChecked === true ? 'hover rules that move things, ' : ''
-  lines.push(`checks: overflow, images, names, headings, meta, tap targets (≤480px), focus, contrast (approximate, inherited background), field labels, submit buttons disabled from the start, clipped text, empty space and empty bands, uneven columns, text on text, diagrams and charts, chart types against their data, ${motionChecked}${hoverChecked}reduced-motion fallback, broken text values, colours against DESIGN.md, Vietnamese glyphs and headline marks (Vietnamese pages only), console errors.`)
+  const layoutChecked = audit.layoutChecked === true ? 'content width and signature parts against DESIGN.md (≥1280px), ' : ''
+  lines.push(`checks: overflow, images, names, headings, meta, tap targets (≤480px), focus, contrast (approximate, inherited background), field labels, submit buttons disabled from the start, clipped text, empty space and empty bands, uneven columns, text on text, diagrams and charts, chart types against their data, kit scripts left unused, ${layoutChecked}${motionChecked}${hoverChecked}reduced-motion fallback, broken text values, colours against DESIGN.md, Vietnamese glyphs and headline marks (Vietnamese pages only), console errors.`)
   lines.push('not checked: keyboard order — drive the page with web_interact to verify it.')
   return lines.join('\n')
 }

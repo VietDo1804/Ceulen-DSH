@@ -29,6 +29,8 @@
     --space-5: 40px;
     --space-6: 72px;
     --space-7: 112px;
+    --wrap: 1320px;
+    --gutter: clamp(20px, 4vw, 48px);
     --sans: "Hanken Grotesk", system-ui, sans-serif;
     --dur-fast: 150ms;
     --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
@@ -54,7 +56,7 @@
   .stage :focus-visible, .close :focus-visible, footer :focus-visible, .plan.pick :focus-visible { outline-color: var(--signal); }
   :disabled { opacity: 0.5; cursor: not-allowed; }
   [aria-disabled="true"] { opacity: 0.5; cursor: not-allowed; }
-  .wrap { width: min(1120px, 100% - 2 * var(--space-4)); margin-inline: auto; }
+  .wrap { width: min(var(--wrap), 100% - 2 * var(--gutter)); margin-inline: auto; }
   .num { font-variant-numeric: tabular-nums; }
 
   .btn {
@@ -69,7 +71,7 @@
   .btn.quiet { background: transparent; color: var(--ink); box-shadow: inset 0 0 0 1.5px var(--ink); }
   .btn.quiet:hover { background: var(--brand-soft); }
 
-  .nav { display: flex; align-items: center; gap: var(--space-4); padding-block: var(--space-3); }
+  .nav { display: flex; align-items: center; gap: var(--space-4); padding: var(--space-3) var(--gutter); }
   .logo { font-weight: 800; font-size: 1.25rem; letter-spacing: -0.03em; color: var(--ink); text-decoration: none; margin-right: auto; display: inline-flex; align-items: center; min-height: 44px; }
   .logo i { display: inline-block; width: 12px; height: 12px; margin-right: var(--space-2); border-radius: 3px; background: var(--brand); }
   .nav ul { display: flex; gap: var(--space-1); list-style: none; margin: 0; padding: 0; }
@@ -199,7 +201,7 @@
 <link rel="stylesheet" href="motion.css">
 </head>
 <body id="top">
-<nav class="nav wrap" aria-label="Main">
+<nav class="nav" aria-label="Main">
   <a class="logo" href="#top"><i aria-hidden="true"></i>Rota</a>
   <ul>
     <li><a href="#does">What it does</a></li>

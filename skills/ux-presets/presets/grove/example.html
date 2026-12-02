@@ -1,0 +1,415 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kiln — every pull request, already running</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&family=Newsreader:ital,opsz,wght@1,6..72,400&family=Space+Grotesk:wght@400;500;600&display=swap">
+<style>
+  :root {
+    --paper: #F8F9F3;
+    --sheet: #EFF2E6;
+    --sage: #E7ECDD;
+    --ink: #22261E;
+    --ink-muted: #565D50;
+    --rule: #D6DBCB;
+    --lime: #C6E86A;
+    --lime-soft: #DCEFA0;
+    --moss: #4A6A1C;
+    --on-ink: #E4EDCC;
+    --mist: #B8C1AB;
+    --peach: #F3CFB6;
+    --lilac: #DBD4F0;
+    --radius-sm: 2px;
+    --space-1: 4px;
+    --space-2: 8px;
+    --space-3: 16px;
+    --space-4: 24px;
+    --space-5: 40px;
+    --space-6: 72px;
+    --space-7: 120px;
+    --wrap: 1320px;
+    --gutter: clamp(20px, 4vw, 48px);
+    --display: "Space Grotesk", system-ui, sans-serif;
+    --sans: "Be Vietnam Pro", system-ui, sans-serif;
+    --serif: "Newsreader", "Times New Roman", serif;
+    --mono: "IBM Plex Mono", "Courier New", monospace;
+    --dur-fast: 150ms;
+    --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+    --m-accent: var(--moss);
+    --m-surface: var(--lime-soft);
+    --m-rise: 32px;
+    --m-arrive: 680ms;
+    --m-gap: 70ms;
+    --k-bg: var(--paper);
+    --k-surface: var(--sheet);
+    --k-text: var(--ink);
+    --k-muted: var(--ink-muted);
+    --k-accent: var(--lime);
+    --k-on-accent: var(--ink);
+    --k-link: var(--moss);
+    --k-rule: var(--rule);
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body { margin: 0; background: var(--paper); color: var(--ink); font: 400 1rem/1.6 var(--sans); }
+  a { color: inherit; text-decoration: none; }
+  h1, h2, h3, p, figure, dl, dd { margin: 0; }
+  :focus-visible { outline: 2px solid var(--moss); outline-offset: 3px; }
+  .ticker :focus-visible, .terminal :focus-visible { outline-color: var(--lime); }
+  :disabled { opacity: 0.5; cursor: not-allowed; }
+  [aria-disabled="true"] { opacity: 0.5; cursor: not-allowed; }
+  .wrap { width: min(var(--wrap), 100% - 2 * var(--gutter)); margin-inline: auto; }
+
+  /* type: a grotesk that does the work, one italic serif phrase per heading, mono for labels */
+  h1, h2 { font-family: var(--display); font-weight: 500; letter-spacing: -0.055em; line-height: 1.1; }
+  h1 em, h2 em { font-family: var(--serif); font-style: italic; font-weight: 400; letter-spacing: -0.03em; }
+  h1 { font-size: clamp(3rem, 6.2vw, 5.75rem); margin: var(--space-4) 0; }
+  h2 { font-size: clamp(2.5rem, 4.8vw, 4.5rem); margin-top: var(--space-4); }
+  .kicker { display: flex; align-items: center; gap: var(--space-2); font: 500 0.75rem var(--mono); letter-spacing: 0.1em; text-transform: uppercase; }
+  .kicker b { color: var(--moss); font-weight: 500; font-size: 1rem; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--moss); }
+  .lede { font-size: 1.1875rem; color: var(--ink-muted); max-width: 32rem; }
+  .muted { color: var(--ink-muted); }
+
+  .btn {
+    display: inline-flex; align-items: center; gap: var(--space-5); min-height: 52px; padding: 0 var(--space-4);
+    border: 0; border-radius: var(--radius-sm); background: var(--ink); color: var(--paper); font: 600 0.9375rem var(--sans);
+    cursor: pointer; transition: background-color var(--dur-fast) var(--ease-out);
+  }
+  .btn:hover { background: var(--moss); }
+  .text-link { display: inline-flex; align-items: center; gap: var(--space-2); min-height: 44px; font-weight: 600; font-size: 0.9375rem; border-bottom: 1px solid var(--ink); }
+  .text-link:hover { color: var(--moss); border-color: var(--moss); }
+
+  /* nav: edge to edge, inside the gutter */
+  .nav { display: flex; align-items: center; gap: var(--space-5); padding: var(--space-3) var(--gutter); border-bottom: 1px solid var(--rule); }
+  .logo { display: inline-flex; align-items: center; gap: var(--space-2); min-height: 44px; font: 600 1.375rem var(--display); letter-spacing: -0.05em; margin-right: auto; }
+  .logo b { font-size: 1.75rem; font-weight: 400; color: var(--moss); }
+  .nav ul { display: flex; gap: var(--space-2); list-style: none; margin: 0; padding: 0; }
+  .nav li a { display: inline-flex; align-items: center; min-height: 44px; padding: 0 var(--space-3); font-weight: 600; font-size: 0.875rem; transition: background-color var(--dur-fast) var(--ease-out); }
+  .nav li a:hover { background: var(--sheet); }
+
+  /* hero: the promise, and the product's own parts on a lime panel */
+  .hero { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-6); align-items: center; padding-block: var(--space-6); }
+  .actions { display: flex; align-items: center; gap: var(--space-5); flex-wrap: wrap; margin-top: var(--space-5); }
+  .facts { display: flex; flex-wrap: wrap; gap: var(--space-3); margin-top: var(--space-5); font-size: 0.8125rem; color: var(--ink-muted); }
+  .facts span + span::before { content: "·"; margin-right: var(--space-3); }
+  .panel { --k-surface: var(--paper); position: relative; overflow: hidden; display: flex; flex-direction: column; gap: var(--space-4); min-height: 480px; padding: var(--space-4) var(--space-4) var(--space-4); background: var(--lime-soft); border: 1px solid var(--lime); }
+  .panel::before, .panel::after { content: ""; position: absolute; left: 50%; top: 52%; border: 1px solid var(--moss); border-radius: 50%; opacity: 0.16; transform: translate(-50%, -50%); pointer-events: none; }
+  .panel::before { width: min(340px, 62%); aspect-ratio: 1; }
+  .panel::after { width: min(500px, 92%); aspect-ratio: 1; }
+  .panel-label { position: relative; display: flex; justify-content: space-between; gap: var(--space-3); font: 500 0.6875rem var(--mono); letter-spacing: 0.12em; text-transform: uppercase; }
+  .panel figure { position: relative; flex: 1; display: flex; flex-direction: column; justify-content: center; }
+  .panel figcaption { margin-top: var(--space-3); font-size: 0.8125rem; color: var(--ink-muted); }
+
+  /* ticker: an ink band, edge to edge, the product's three promises on a slow loop */
+  .ticker { overflow: hidden; background: var(--ink); color: var(--on-ink); padding-block: var(--space-3); font: 400 0.75rem var(--mono); letter-spacing: 0.12em; text-transform: uppercase; white-space: nowrap; }
+  .ticker div { display: flex; width: max-content; animation: tick 40s linear infinite; }
+  .ticker span { padding-right: var(--space-5); }
+  .ticker b { color: var(--lime); font-weight: 400; padding-right: var(--space-5); }
+  @keyframes tick { to { transform: translateX(-50%); } }
+
+  /* intro: heading left, the sentence and three counted numbers right */
+  .intro { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-6); padding-block: var(--space-7) var(--space-6); align-items: end; }
+  .intro p:not(.kicker) { font-size: 1.125rem; color: var(--ink-muted); max-width: 34rem; margin-bottom: var(--space-3); }
+  .proof { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-4); margin-top: var(--space-5); }
+  .proof div { display: flex; flex-direction: column; border-top: 1px solid var(--ink); padding-top: var(--space-3); }
+  .proof dd { order: -1; font: 500 2.5rem/1.05 var(--display); letter-spacing: -0.05em; font-variant-numeric: tabular-nums; }
+  .proof dt { font: 400 0.75rem/1.5 var(--mono); color: var(--ink-muted); margin-top: var(--space-2); }
+
+  /* what it does: one tall lime card, two small ones, one wide card holding a chart */
+  .features { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; padding-bottom: var(--space-7); }
+  .card { display: flex; flex-direction: column; min-height: 260px; padding: var(--space-4); background: var(--sheet); }
+  .card.big { grid-row: span 2; background: var(--lime-soft); }
+  .card.wide { grid-column: span 2; display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: var(--space-4); align-items: end; }
+  .card-top { display: flex; justify-content: space-between; align-items: center; gap: var(--space-3); }
+  .mark { display: grid; place-items: center; width: 40px; height: 40px; font: 400 1.375rem var(--display); background: var(--lime); }
+  .mark.peach { background: var(--peach); }
+  .mark.lilac { background: var(--lilac); }
+  .tag { font: 500 0.6875rem var(--mono); letter-spacing: 0.1em; color: var(--ink-muted); text-align: right; text-transform: uppercase; }
+  .card h3 { font: 500 1.5rem/1.15 var(--display); letter-spacing: -0.04em; margin: var(--space-5) 0 var(--space-2); }
+  .card.big h3 { font-size: clamp(2rem, 3vw, 2.625rem); margin-top: auto; }
+  .card p { font-size: 0.9375rem; color: var(--ink-muted); max-width: 22rem; }
+  .chain { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-top: var(--space-4); font: 500 0.6875rem var(--mono); }
+  .chain span { padding: var(--space-2) var(--space-3); border: 1px solid var(--moss); }
+  .chain i { width: 14px; border-top: 1px solid var(--moss); }
+  .card figure { min-width: 0; }
+  .card figcaption { margin-top: var(--space-2); font-size: 0.8125rem; color: var(--ink-muted); }
+
+  /* how it works: a sage band, numbered steps that arrive from the side */
+  .how { background: var(--sage); padding-block: var(--space-7); }
+  .how .wrap { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-7); }
+  .how .wrap > div > p:not(.kicker) { font-size: 1.125rem; color: var(--ink-muted); max-width: 28rem; margin-top: var(--space-4); }
+  .steps { list-style: none; margin: 0; padding: 0; }
+  .steps li { display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: var(--space-3); padding-block: var(--space-4); border-top: 1px solid var(--rule); }
+  .steps li:last-child { border-bottom: 1px solid var(--rule); }
+  .steps span { font: 400 0.75rem var(--mono); color: var(--ink-muted); padding-top: 6px; }
+  .steps h3 { font: 500 1.375rem var(--display); letter-spacing: -0.04em; margin-bottom: var(--space-2); }
+  .steps p { color: var(--ink-muted); font-size: 0.9375rem; }
+  .steps code { font: 400 0.875rem var(--mono); color: var(--ink); }
+
+  /* plans: three, the picked one in lime */
+  .plans { padding-block: var(--space-7); }
+  .plans-head { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-6); align-items: end; margin-bottom: var(--space-5); }
+  .plans-head p:not(.kicker) { color: var(--ink-muted); max-width: 26rem; }
+  .plan-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+  .plan { display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-4); border: 1px solid var(--rule); }
+  .plan.pick { background: var(--lime-soft); border-color: var(--lime-soft); }
+  .plan-name { display: flex; justify-content: space-between; font: 500 0.75rem var(--mono); letter-spacing: 0.1em; text-transform: uppercase; }
+  .plan-name b { font-weight: 400; color: var(--moss); font-size: 1rem; }
+  .plan h3 { font: 500 1.625rem var(--display); letter-spacing: -0.05em; margin-top: var(--space-4); }
+  .plan strong { font: 500 2.75rem/1 var(--display); letter-spacing: -0.05em; font-variant-numeric: tabular-nums; }
+  .plan strong small { font: 400 0.875rem var(--sans); letter-spacing: 0; color: var(--ink-muted); }
+  .plan ul { list-style: none; margin: 0 0 auto; padding: var(--space-3) 0 0; border-top: 1px solid var(--rule); display: grid; gap: var(--space-2); font-size: 0.9375rem; }
+  .plan li::before { content: "✱"; color: var(--moss); margin-right: var(--space-2); }
+  .plan a { display: flex; justify-content: space-between; align-items: center; min-height: 44px; margin-top: var(--space-3); padding-top: var(--space-3); border-top: 1px solid var(--rule); font-weight: 600; font-size: 0.875rem; }
+  .plan a:hover { color: var(--moss); }
+
+  .asks { padding-bottom: var(--space-7); }
+  .asks .wrap { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 7fr); gap: var(--space-6); align-items: start; }
+  details { border-top: 1px solid var(--ink); }
+  details:last-of-type { border-bottom: 1px solid var(--ink); }
+  summary { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); min-height: 60px; font: 500 1.125rem var(--display); letter-spacing: -0.02em; cursor: pointer; list-style: none; }
+  summary::-webkit-details-marker { display: none; }
+  summary::after { content: "+"; font: 400 1.25rem var(--mono); }
+  details[open] summary::after { content: "−"; }
+  summary:hover { color: var(--moss); }
+  details p { color: var(--ink-muted); padding-bottom: var(--space-4); max-width: 40rem; }
+
+  /* install: a lime band, the commands in an ink terminal */
+  .install { background: var(--lime-soft); padding-block: var(--space-7); }
+  .install .wrap { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-6); align-items: center; }
+  .install .wrap > div > p:not(.kicker) { font-size: 1.125rem; color: var(--ink-muted); max-width: 26rem; margin: var(--space-4) 0 var(--space-5); }
+  .terminal { position: relative; background: var(--ink); color: var(--on-ink); min-width: 0; }
+  .terminal header { display: flex; justify-content: space-between; align-items: center; padding: var(--space-3) var(--space-4); border-bottom: 1px solid var(--ink-muted); font: 400 0.6875rem var(--mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--mist); }
+  .terminal header i { display: inline-block; width: 8px; height: 8px; margin-right: 5px; border-radius: 50%; background: var(--mist); }
+  .terminal pre { margin: 0; padding: var(--space-4); font: 400 0.8125rem/1.9 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+  .terminal pre b { color: var(--lime); font-weight: 400; }
+  .terminal footer { display: flex; justify-content: space-between; align-items: center; gap: var(--space-3); padding: 0 var(--space-4) var(--space-3); font: 400 0.75rem var(--mono); color: var(--mist); }
+  .copy { min-height: 44px; padding: 0 var(--space-3); border: 1px solid var(--ink-muted); background: transparent; color: var(--on-ink); font: 400 0.6875rem var(--mono); letter-spacing: 0.1em; cursor: pointer; transition: background-color var(--dur-fast) var(--ease-out); }
+  .copy:hover { background: var(--ink-muted); }
+
+  footer.site { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); flex-wrap: wrap; padding-block: var(--space-5); font-size: 0.875rem; color: var(--ink-muted); }
+  footer.site a { display: inline-flex; align-items: center; min-height: 44px; color: var(--ink); font-weight: 600; }
+  footer.site a:hover { color: var(--moss); }
+
+  @media (max-width: 900px) {
+    .nav ul { display: none; }
+    .hero, .intro, .how .wrap, .plans-head, .asks .wrap, .install .wrap { grid-template-columns: minmax(0, 1fr); gap: var(--space-5); }
+    .hero { padding-block: var(--space-5); }
+    .panel { min-height: 420px; }
+    .features { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+    .card.big { grid-row: auto; grid-column: span 2; min-height: 320px; }
+    .card.wide { grid-template-columns: minmax(0, 1fr); }
+    .plan-row { grid-template-columns: minmax(0, 1fr); }
+    .intro, .plans, .how, .install { padding-block: var(--space-6); }
+    .features, .asks { padding-bottom: var(--space-6); }
+  }
+  @media (max-width: 560px) {
+    .features { grid-template-columns: minmax(0, 1fr); }
+    .card.big, .card.wide { grid-column: auto; }
+    .proof { grid-template-columns: minmax(0, 1fr); }
+    .panel::after { display: none; }
+    .actions { gap: var(--space-4); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+  }
+</style>
+<link rel="stylesheet" href="motion.css">
+</head>
+<body id="top">
+<nav class="nav" aria-label="Main">
+  <a class="logo" href="#top"><b aria-hidden="true">✱</b>kiln</a>
+  <ul>
+    <li><a href="#does">What it does</a></li>
+    <li><a href="#how">How it works</a></li>
+    <li><a href="#plans">Plans</a></li>
+  </ul>
+  <a class="text-link" href="#install">Install <span aria-hidden="true">↗</span></a>
+</nav>
+
+<main>
+  <header class="hero wrap">
+    <div>
+      <p class="kicker" data-load><span class="dot" aria-hidden="true"></span>Preview environments for Git</p>
+      <h1 data-words>Every pull request,<br><em>already running.</em></h1>
+      <p class="lede" data-load>Kiln builds a live copy of each branch, runs your checks beside it, and posts the link before anyone asks for a screenshot.</p>
+      <div class="actions" data-load>
+        <a class="btn" href="#install">Get started <span aria-hidden="true">✱</span></a>
+        <a class="text-link" href="#does">See what it does <span aria-hidden="true">↓</span></a>
+      </div>
+      <p class="facts" data-load><span>Open source</span><span>Your runners</span><span>Three lines of config</span></p>
+    </div>
+    <div class="panel" data-load>
+      <p class="panel-label"><span>One preview per branch</span><span aria-hidden="true">✱</span></p>
+      <figure data-diagram>
+        <pre>
+Pull request -> Kiln: push
+Kiln -> Preview: build
+Kiln -> Checks: test
+Preview -> Reviewers: link
+Checks -> Reviewers: status
+Kiln :: one per branch
+accent: Kiln
+        </pre>
+        <figcaption>What happens between a push and a review.</figcaption>
+      </figure>
+      <p class="panel-label"><span>Self-hosted or cloud</span><span>MIT licence</span></p>
+    </div>
+  </header>
+
+  <section class="ticker" aria-hidden="true">
+    <div>
+      <span>Every branch a link</span><b>✱</b><span>Built for GitHub and GitLab</span><b>✱</b><span>Your runners, your rules</span><b>✱</b>
+      <span>Every branch a link</span><b>✱</b><span>Built for GitHub and GitLab</span><b>✱</b><span>Your runners, your rules</span><b>✱</b>
+    </div>
+  </section>
+
+  <section class="intro wrap" id="does">
+    <div>
+      <p class="kicker">The short version <b aria-hidden="true">✱</b></p>
+      <h2>Fewer screenshots.<br><em>More reviews.</em></h2>
+    </div>
+    <div>
+      <p>A reviewer opens the link, clicks through the change, and leaves a comment where it happened. Nobody pulls the branch to see a button move.</p>
+      <a class="text-link" href="#how">How a preview is built <span aria-hidden="true">↗</span></a>
+      <dl class="proof">
+        <div data-arrive><dt>median build, with the cache warm</dt><dd><span data-count>41</span> s</dd></div>
+        <div data-arrive><dt>previews opened last month</dt><dd><span data-count>12,400</span></dd></div>
+        <div data-arrive><dt>lines of config to start</dt><dd><span data-count>3</span></dd></div>
+      </dl>
+    </div>
+  </section>
+
+  <section class="features wrap" aria-label="What Kiln does">
+    <article class="card big" data-arrive>
+      <div class="card-top"><span class="mark" aria-hidden="true">✱</span><span class="tag">The big picture</span></div>
+      <h3>A preview that builds itself.</h3>
+      <p>Push a branch and Kiln builds it with your own Dockerfile, gives it a URL, and keeps it up while the pull request is open.</p>
+      <p class="chain"><span>Push</span><i aria-hidden="true"></i><span>Build</span><i aria-hidden="true"></i><span>Link</span></p>
+    </article>
+    <article class="card" data-arrive>
+      <div class="card-top"><span class="mark peach" aria-hidden="true">⌘</span><span class="tag">Beside the link</span></div>
+      <h3>Checks next to the preview.</h3>
+      <p>Tests, lint and a Lighthouse run report on the same comment as the link, so one place says whether it works.</p>
+    </article>
+    <article class="card" data-arrive>
+      <div class="card-top"><span class="mark lilac" aria-hidden="true">◇</span><span class="tag">Tidy by default</span></div>
+      <h3>It cleans up after itself.</h3>
+      <p>A merged or closed branch takes its preview down within a minute. Nothing idles on your bill.</p>
+    </article>
+    <article class="card wide" data-arrive>
+      <div>
+        <div class="card-top"><span class="mark" aria-hidden="true">✦</span><span class="tag">Faster each week</span></div>
+        <h3>Builds that get quicker.</h3>
+        <p>Layers are cached per branch, so the second push of a change builds in a fraction of the first.</p>
+      </div>
+      <figure data-chart="columns" data-height="200">
+        <pre>
+W1: 182
+W2: 140
+W3: 96
+W4: 63
+W5: 48
+W6: 41
+accent: W6
+        </pre>
+        <figcaption>Median build time in seconds, over the first six weeks of a team's use.</figcaption>
+      </figure>
+    </article>
+  </section>
+
+  <section class="how" id="how">
+    <div class="wrap">
+      <div data-arrive>
+        <p class="kicker">A nicer way to review <b aria-hidden="true">✱</b></p>
+        <h2>Three lines<br><em>of config.</em></h2>
+        <p>Kiln reads one file in your repository. Everything else it learns from the branch.</p>
+      </div>
+      <ol class="steps">
+        <li data-arrive="left"><span>01</span><div><h3>Connect the repository.</h3><p>Install the app on GitHub or GitLab and pick the repositories it may build.</p></div></li>
+        <li data-arrive="left"><span>02</span><div><h3>Add <code>kiln.yml</code>.</h3><p>Name the Dockerfile, the port, and the checks to run. Three lines for most apps.</p></div></li>
+        <li data-arrive="left"><span>03</span><div><h3>Open a pull request.</h3><p>The link and the checks appear on it within a minute, and update on every push.</p></div></li>
+      </ol>
+    </div>
+  </section>
+
+  <section class="plans wrap" id="plans">
+    <div class="plans-head">
+      <div><p class="kicker">Room to grow <b aria-hidden="true">✱</b></p><h2>Pick your <em>pace.</em></h2></div>
+      <p>Run it yourself for free, or let us host the previews. Every plan builds every branch.</p>
+    </div>
+    <div class="plan-row" data-glide>
+      <article class="plan" data-arrive>
+        <p class="plan-name">Open source <b aria-hidden="true">✱</b></p>
+        <h3>For the curious.</h3>
+        <strong>$0</strong>
+        <ul><li>Self-hosted on your runners</li><li>Unlimited previews</li><li>Community support</li></ul>
+        <a href="#install">Install it <span aria-hidden="true">↗</span></a>
+      </article>
+      <article class="plan pick" data-arrive>
+        <p class="plan-name">Team <b aria-hidden="true">✱</b></p>
+        <h3>For the regulars.</h3>
+        <strong>$12 <small>per seat, per month</small></strong>
+        <ul><li>Hosted previews</li><li>Checks and Lighthouse on the comment</li><li>Password-protected links</li></ul>
+        <a href="#install">Try it for 14 days <span aria-hidden="true">↗</span></a>
+      </article>
+      <article class="plan" data-arrive>
+        <p class="plan-name">Scale <b aria-hidden="true">✱</b></p>
+        <h3>For the all-in.</h3>
+        <strong>$9 <small>per seat, from 50 seats</small></strong>
+        <ul><li>Everything in Team</li><li>Single sign-on</li><li>Previews in your own cloud account</li></ul>
+        <a href="#install">Talk to us <span aria-hidden="true">↗</span></a>
+      </article>
+    </div>
+  </section>
+
+  <section class="asks">
+    <div class="wrap">
+      <div><p class="kicker">Good to know <b aria-hidden="true">✱</b></p><h2>Before you <em>ask.</em></h2></div>
+      <div>
+        <details data-arrive><summary>Does it need my production secrets?</summary><p>No. Previews get their own environment variables, and Kiln never copies secrets from your main deployment.</p></details>
+        <details data-arrive><summary>Can it build a monorepo?</summary><p>Yes. Point each app in kiln.yml at its folder and Kiln builds only the apps a pull request touched.</p></details>
+        <details data-arrive><summary>Who can open a preview link?</summary><p>Anyone with the link on the open-source plan. On Team and Scale you can put a password or your sign-in in front of it.</p></details>
+        <details data-arrive><summary>What if I stop paying?</summary><p>You move to the open-source plan and run the same builds on your own runners. Your configuration does not change.</p></details>
+      </div>
+    </div>
+  </section>
+
+  <section class="install" id="install">
+    <div class="wrap">
+      <div data-arrive>
+        <p class="kicker">Ready when you are <b aria-hidden="true">✱</b></p>
+        <h2>Let's ship<br><em>something good.</em></h2>
+        <p>Install the CLI, connect a repository, and open your next pull request.</p>
+        <a class="btn" href="#top">Read the guide <span aria-hidden="true">✱</span></a>
+      </div>
+      <div class="terminal" data-arrive>
+        <header><span><i></i><i></i><i></i></span><span>Your terminal</span></header>
+<pre id="commands"><b>$</b> npm install -g kiln-cli
+<b>$</b> kiln connect github.com/you/app
+<b>$</b> kiln init</pre>
+        <footer><span>✱ Three commands, then push.</span><button class="copy" type="button" data-copy="commands">Copy commands</button></footer>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="site wrap">
+  <span>Kiln is a fictional product used to show the Grove preset.</span>
+  <a href="#top">Back to top ↑</a>
+</footer>
+<script>
+  for (const button of document.querySelectorAll('[data-copy]')) {
+    button.addEventListener('click', async () => {
+      const text = document.getElementById(button.dataset.copy).textContent.replace(/^\$ /gm, '')
+      try { await navigator.clipboard.writeText(text); button.textContent = 'Copied' } catch { button.textContent = 'Select to copy' }
+      setTimeout(() => { button.textContent = 'Copy commands' }, 2400)
+    })
+  }
+</script>
+<script src="motion.js"></script><script src="chart.js"></script><script src="diagram.js"></script>
+</body>
+</html>

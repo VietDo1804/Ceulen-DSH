@@ -323,6 +323,7 @@ const RECIPES: Record<PresetKind, string[]> = {
     'The visual shows the product or the subject itself, never decoration: the preset\'s signature element made from this subject, a framed mock of the real screen built in HTML, a chart of a real number, or `<figure data-diagram><pre>` + lines such as `Write -> Sync: saved` + `</pre><figcaption>…</figcaption></figure>` for how it works.',
     CHART_LINE,
     'At least one section sits full width on the inverse or accent colour. Large display text gets its own column or row: it never runs under or over other text.',
+    'Use the content width DESIGN.md gives under Layout for every section, and the nav it describes; `ux_audit` measures it, and checks the parts listed under `## Audit parts` when DESIGN.md has them. A heading with a short sentence beside it keeps them together: the sentence starts at the left edge of its own column or sits under the heading, never pushed to the far edge by a narrow max-width.',
     '`data-load` on the other first-screen blocks, `data-arrive` on every item below the first screen; numbers count (`data-count`), bars fill (`data-fill`), lists arrive from a side (`data-arrive="left"`). Real copy about this subject, no placeholder text.',
     'Hover is a colour and nothing else: no lift, tilt or scale. The kit makes it travel between nav links and questions and fill buttons; `data-glide` on the row of plans or cards gives them a frame that travels.',
   ],

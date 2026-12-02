@@ -361,27 +361,36 @@
       if (split.has(headline) || tangled(headline)) continue
       split.add(headline)
       let index = 0
-      let last = null
-      for (const node of [...headline.childNodes]) {
-        if (node.nodeType !== Node.TEXT_NODE) {
-          if (last !== null) last.append(node)
-          continue
+      // A phrase set apart inside the headline (<em>, <strong>, a plain <span>)
+      // rises word by word with the rest; a <br> stays a line break. Anything
+      // else, such as a `data-pop` mark, rides on the word before it.
+      const phrase = (el) => /^(EM|I|STRONG|B|MARK|SPAN|U|S)$/.test(el.tagName) && ![...el.attributes].some((attr) => attr.name.startsWith('data-'))
+      const splitIn = (host) => {
+        let last = null
+        for (const node of [...host.childNodes]) {
+          if (node.nodeType === Node.ELEMENT_NODE && node.tagName === 'BR') { last = null; continue }
+          if (node.nodeType === Node.ELEMENT_NODE && phrase(node)) { splitIn(node); last = null; continue }
+          if (node.nodeType !== Node.TEXT_NODE) {
+            if (last !== null) last.append(node)
+            continue
+          }
+          const parts = node.textContent.split(/(\s+)/).filter((part) => part !== '')
+          const frag = document.createDocumentFragment()
+          for (const part of parts) {
+            if (/^\s+$/.test(part)) { frag.append(' '); last = null; continue }
+            const word = document.createElement('span')
+            const inner = document.createElement('span')
+            word.className = 'm-word'
+            inner.textContent = part
+            inner.style.setProperty('--m-w', index++)
+            word.append(inner)
+            frag.append(word)
+            last = word
+          }
+          node.replaceWith(frag)
         }
-        const parts = node.textContent.split(/(\s+)/).filter((part) => part !== '')
-        const frag = document.createDocumentFragment()
-        for (const part of parts) {
-          if (/^\s+$/.test(part)) { frag.append(' '); last = null; continue }
-          const word = document.createElement('span')
-          const inner = document.createElement('span')
-          word.className = 'm-word'
-          inner.textContent = part
-          inner.style.setProperty('--m-w', index++)
-          word.append(inner)
-          frag.append(word)
-          last = word
-        }
-        node.replaceWith(frag)
       }
+      splitIn(headline)
     }
   })
 

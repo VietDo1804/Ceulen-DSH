@@ -1218,9 +1218,9 @@ Ask for a page, a screen or an explainer in plain words. With `/ux auto` (or
 { "request": "explain how codemode works as an HTML file" }
 ```
 
-`ux_kit` makes no model call. It picks one of 18 design presets from the words
+`ux_kit` makes no model call. It picks one of 19 design presets from the words
 of the request (`explain` → `explainer`, `inventory` → `pipeline-desk`,
-`pricing` or `landing page` → `launch`; the table is
+`pricing` or `landing page` → `launch`, `plugin` or `open source` → `grove`; the table is
 `skills/ux-presets/presets.json`). The request is read for two things apart:
 what it is about, and what is being built. "A landing page for a dental clinic"
 is about a clinic, whose preset is a booking screen, but it asks for a page, so
@@ -1230,7 +1230,7 @@ The three presets that serve most requests (`launch`, `pipeline-desk`, `swiss`)
 come in several palettes: the same token names, layout and type in other
 colours, each held to the same contrast and runtime checks as the preset's own.
 A colour word in the request picks one (`in green`, `tông xanh lá`), otherwise
-the subject does: a developer tool gets petrol with a lime note, a clinic pine,
+the subject does: a database product gets petrol with a lime note, a clinic pine,
 an invoicing product blue, a café brick red. `preset: "launch/tide"` names one
 outright. `ux_kit` then writes into the folder:
 
