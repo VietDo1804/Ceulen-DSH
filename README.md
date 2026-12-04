@@ -1149,6 +1149,7 @@ remove them from `tools.cold` to list them again.
 | `web_extract`, `web_map` | Nothing. |
 | `web_screenshot`, `web_pdf`, `web_interact`, and the browser half of `ux_audit` | Chrome or Chromium on the same machine as DSH. It is found on `PATH` as `google-chrome`, `google-chrome-stable`, `chromium` or `chromium-browser` on Linux (WSL included), and in Applications on macOS. Anywhere else, set `CHROME_PATH` to the binary. |
 | `web_search` on Brave | `BRAVE_API_KEY`, or the key row in `/ceulen-config` → Tools → Web. |
+| `web_search` when Brave fails (deep search) | `DEEPSEEK_API_KEY`: a key from DeepSeek's own API platform, with balance on that account. It is paid: each query that falls back is billed in DeepSeek tokens. An opencode-go key or a DeepSeek sign-in does not turn it on. Without the key the Brave error is returned as before. [Search and fetch providers](#search-and-fetch-providers) |
 | `web_fetch` as Markdown | `DEEPSEEK_API_KEY`. Without it the plain HTTP path is used. |
 | `web_chat` | A ChatGPT sign-in made with `codex login`, or `WEB_CHAT_API_BASE_URL` and `WEB_CHAT_API_KEY` for an OpenAI-compatible endpoint. |
 | `web_image` | One of: the Gemini web sign-in cookies (`GEMINI_WEB_SECURE_1PSID`), the same ChatGPT sign-in, `ZAI_API_KEY`, or `WEB_IMAGE_API_BASE_URL` and `WEB_IMAGE_API_KEY`. [Generating images](#generating-images-web_image) |
@@ -1177,6 +1178,48 @@ Which search runs depends on the profile:
   missing, the search goes to DeepSeek's own search instead of failing. With
   no Brave key and no DeepSeek credential, `web_search` is not offered to the
   model at all.
+- **Pinned to Brave, and Brave fails.** If Brave answers a query with an
+  HTTP error, cannot be reached, or does not answer within 15 seconds, that
+  query goes to DeepSeek deep search. A 429 is Brave's per-second limit and
+  no outage, so it is retried up to four times, one to two seconds apart,
+  before the query falls back.
+
+  Deep search needs two things, and it costs money:
+
+  - **A DeepSeek API key.** Set `DEEPSEEK_API_KEY` in the environment or the
+    DSH credential store. The key comes from DeepSeek's own API platform
+    (`platform.deepseek.com`). An opencode-go key or a DeepSeek sign-in does
+    not work here: the call goes to `api.deepseek.com` whatever route the
+    session runs on, because opencode-go accepts the search tool and drops
+    it. Without the key there is no fallback, and the Brave error is returned
+    as it was.
+  - **Balance on that DeepSeek account.** Each query that falls back is one
+    `deepseek-flash` request with thinking on, billed to that account at
+    DeepSeek's token prices. A search query took 3 to 8 seconds and 10k to
+    32k input tokens in the 2026-12-04 smoke. A broad research question
+    used up to 350k tokens, most of them cached, when it was asked of
+    DeepSeek directly. DeepSeek does not charge for the searches themselves. An account with no balance
+    answers `HTTP 402`, and `web_search` then reports both failures.
+
+  Deep search is DeepSeek's search-while-thinking: DeepSeek searches and
+  reads pages on its side, then `web_search` shows the agent its answer, with
+  the Brave error named above it, and the pages it read as sources.
+
+  Brave and the fallback together stay inside the 60 seconds DSH gives a
+  `web_search` call: deep search gets the time Brave left, 50 seconds at
+  most, and is not started with less than 10 seconds left. A deep search cut
+  off at its limit is reported as failed, and DeepSeek may still bill what it
+  had done. A Brave search that works still answers in about a second.
+
+  One `web_search` call can carry several queries, and each one falls back on
+  its own. If one of them fails on both sides, DSH fails the whole call and
+  drops the other answers.
+
+  A lasting Brave outage, such as an expired key or a used-up quota, sends
+  every search to DeepSeek and bills it there, and nothing warns you. The
+  agent sees the Brave error above each answer, and
+  `~/.dsh/ceulen/logs/web.log` has a line for each fallback. There is no
+  separate switch: the fallback is on whenever `DEEPSEEK_API_KEY` is set.
 
 ```yaml
 - id: web
@@ -1185,8 +1228,14 @@ Which search runs depends on the profile:
     fetchProvider: deepseek-fetch-fallback
 ```
 
-`/web-status` prints which of these applies and whether the key is set. The
-fetch provider is used only when pinned.
+`/web-status` prints which of these applies, whether the key is set, and
+whether the deep-search fallback is on. The fetch provider is used only when
+pinned.
+
+Deep search is a fallback only, not a tool of its own. On 2026-12-04 it was
+measured against Brave on four research questions with flash as the agent.
+Both gave the same facts. Deep search took the same time or longer, cost
+DeepSeek tokens, and the agent checked its answers again anyway.
 
 ### Generating images (`web_image`)
 

@@ -15,6 +15,8 @@ export interface WebSearchProviderLike {
   /** Whether a search for a model request on this route has a credential to send; absent means yes. */
   ready?(llmProvider?: string): boolean | Promise<boolean>
   search(request: { query: string; maxResults?: number; llmProvider?: string }, signal?: AbortSignal): Promise<{
+    /** Text web_search shows above the sources (the deep-search fallback's answer). */
+    content?: string
     sources: Array<{ url: string; title?: string; snippet?: string; publishedAt?: string }>
     truncated: boolean
   }>

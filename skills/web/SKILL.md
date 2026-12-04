@@ -12,7 +12,7 @@ all tools or backends from the upstream Pi web module.
 
 | Need | Tool | Actual implementation |
 |---|---|---|
-| Search for sources | Native `web_search`, when declared | Configured native search provider; the bundle can register Brave |
+| Search for sources | Native `web_search`, when declared | Configured native search provider; the bundle can register Brave. A query Brave fails on comes back as a DeepSeek deep-search answer (named as such) with its sources |
 | Read a known URL | `web_extract` or native `web_fetch` | Native fetch policy; DeepSeek Markdown fetch with guarded local HTTP fallback |
 | Discover links | `web_map` | Links from one HTML page, not a recursive site crawl |
 | Screenshot | `web_screenshot` | Local Chrome/Chromium; narrow viewports use CDP emulation |
