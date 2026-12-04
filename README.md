@@ -12,6 +12,12 @@ turn off.
 
 [All versions](#changelog) · [release pages](https://github.com/VietDo1804/Ceulen-DSH/releases)
 
+### 0.2.23 — 4 Dec 2026
+
+| | |
+|---|---|
+| **New: `web_search` keeps working when Brave fails** | A query Brave cannot answer (an HTTP error, no connection, no answer within 15 seconds) is answered by DeepSeek deep search instead, with the Brave error named above the answer. It needs `DEEPSEEK_API_KEY`, a key from DeepSeek's own API platform, and it is paid: each such query is billed to that account in DeepSeek tokens. Without the key nothing changes. [Search and fetch providers](#search-and-fetch-providers) |
+
 ### 0.2.22 — 2 Dec 2026
 
 | | |
@@ -130,7 +136,7 @@ in the TUI app, so the bundle applies its [TUI patches](#tui-patches) to the
 installed `dsh-tui` and a notice asks for one restart. After that restart a new
 install runs in the `thread` UI style; `/theme style` changes it.
 
-To pin a release, name it: `ceulen-dsh@0.2.22`.
+To pin a release, name it: `ceulen-dsh@0.2.23`.
 
 ### Install a release tarball
 
@@ -140,7 +146,7 @@ then:
 
 ```sh
 npm install -g @deepseek-ai/dsh@0.2.2-rc.5
-dsh plugin --profile tui add @deepseek-harness-tui/dsh-tui@0.20.2 file:/absolute/path/to/ceulen-dsh-0.2.22.tgz
+dsh plugin --profile tui add @deepseek-harness-tui/dsh-tui@0.20.2 file:/absolute/path/to/ceulen-dsh-0.2.23.tgz
 dsh --profile tui
 ```
 
@@ -157,13 +163,13 @@ npm ci --include=dev
 ./release/build.sh
 
 # Install BOTH the TUI app and this bundle into a new profile.
-./release/install.sh --profile tui --with-tui --tarball "$PWD/release/ceulen-dsh-0.2.22.tgz"
+./release/install.sh --profile tui --with-tui --tarball "$PWD/release/ceulen-dsh-0.2.23.tgz"
 dsh --profile tui
 ```
 
 The installer creates the profile under `${DSH_HOME:-$HOME/.dsh}/profiles/tui`
 and does not replace an existing profile's settings. To share the build, send
-`release/ceulen-dsh-0.2.22.tgz`; the other machine needs no clone and no build.
+`release/ceulen-dsh-0.2.23.tgz`; the other machine needs no clone and no build.
 
 ### Develop from a checkout
 
@@ -193,7 +199,7 @@ not hot-reload.
 /ceulen doctor   # compatibility and optional-backend diagnostics
 ```
 
-`/ceulen` shows the release line (`ceulen-dsh 0.2.22 (stable)`), the pinned
+`/ceulen` shows the release line (`ceulen-dsh 0.2.23 (stable)`), the pinned
 Ceulen version, and which modules are mounted. The bundle composes 34 rows.
 
 ### Update
@@ -211,7 +217,7 @@ again to load it; plugin code is not hot-reloaded. Settings and sessions are kep
 From a terminal it is one command as well, with the version written out:
 
 ```sh
-dsh plugin --profile tui add ceulen-dsh@0.2.22
+dsh plugin --profile tui add ceulen-dsh@0.2.23
 ```
 
 `/ceulen upgrade` prints that line with your profile and the current version.
@@ -225,7 +231,7 @@ and `--apply` says so instead of changing where the bundle comes from.
 
 ### Release line
 
-`package.json` carries this bundle's own version (`0.2.22`) plus
+`package.json` carries this bundle's own version (`0.2.23`) plus
 `release: { line: "stable", distTag: "stable" }`. The upstream Ceulen version it
 tracks lives in `upstream.lock.json` (`0.31.0`). The update check follows the
 `stable` npm dist-tag only, and reports `unknown` when that tag is missing
@@ -1661,6 +1667,34 @@ For the stock behaviour, add this to your profile's `cordis.patch.yml`:
 
 Each version has a tarball and checksums on its
 [release page](https://github.com/VietDo1804/Ceulen-DSH/releases), where one exists.
+
+### 0.2.23 — 4 Dec 2026
+
+`web_search` on Brave falls back to DeepSeek deep search when Brave fails.
+
+- **New: a deep-search fallback behind Brave.** See
+  [Search and fetch providers](#search-and-fetch-providers).
+  - With `web.searchProvider: brave`, a query Brave fails on goes to
+    DeepSeek deep search (DeepSeek's search-while-thinking, run by
+    `deepseek-flash` on `api.deepseek.com`). A failure is an HTTP error, a
+    network error, a body that is not JSON, or no answer within 15 seconds.
+    A 429 is retried up to four times, one to two seconds apart, first.
+  - `web_search` shows the agent the answer with the Brave error named above
+    it, and the pages DeepSeek read as sources. No tool and no prompt text
+    are added.
+  - **It needs `DEEPSEEK_API_KEY`**: a key from DeepSeek's own API platform,
+    in the environment or the DSH credential store. An opencode-go key or a
+    DeepSeek sign-in does not turn it on. Without the key the Brave error is
+    returned as before.
+  - **It is paid.** Each query that falls back is billed to that DeepSeek
+    account in tokens: 10k to 32k input tokens for a search query in the
+    2026-12-04 smoke, more for a broad question. DeepSeek does not charge for
+    the searches themselves. A Brave outage that lasts sends every search
+    there; `~/.dsh/ceulen/logs/web.log` has a line for each fallback.
+  - `/web-status` says whether the fallback is on.
+- **Changed: a Brave query gives up after 15 seconds.** It had no limit of
+  its own before and ran until DSH stopped the call at 60 seconds. A 429
+  used to fail the search at once; it is now retried.
 
 ### 0.2.22 — 2 Dec 2026
 
