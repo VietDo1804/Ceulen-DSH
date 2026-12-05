@@ -136,7 +136,7 @@ in the TUI app, so the bundle applies its [TUI patches](#tui-patches) to the
 installed `dsh-tui` and a notice asks for one restart. After that restart a new
 install runs in the `thread` UI style; `/theme style` changes it.
 
-To pin a release, name it: `ceulen-dsh@0.2.23`.
+To pin a published release, name it: `ceulen-dsh@0.2.24`, for example.
 
 ### Install a release tarball
 
@@ -146,11 +146,12 @@ then:
 
 ```sh
 npm install -g @deepseek-ai/dsh@0.2.2-rc.5
-dsh plugin --profile tui add @deepseek-harness-tui/dsh-tui@0.20.2 file:/absolute/path/to/ceulen-dsh-0.2.23.tgz
+dsh plugin --profile tui add @deepseek-harness-tui/dsh-tui@0.20.2 file:/absolute/path/to/ceulen-dsh-0.2.24.tgz
 dsh --profile tui
 ```
 
-An HTTPS tarball URL works in place of `file:...`. Do not install from a Git
+Use the filename of the asset you downloaded. An HTTPS tarball URL works in
+place of `file:...`. Do not install from a Git
 URL: the compiled `lib/` directory is not committed. Checksums and installer
 options are in [release/README.md](release/README.md).
 
@@ -163,13 +164,15 @@ npm ci --include=dev
 ./release/build.sh
 
 # Install BOTH the TUI app and this bundle into a new profile.
-./release/install.sh --profile tui --with-tui --tarball "$PWD/release/ceulen-dsh-0.2.23.tgz"
+bundle_version=$(node -p 'require("./package.json").version')
+./release/install.sh --profile tui --with-tui --tarball "$PWD/release/ceulen-dsh-$bundle_version.tgz"
 dsh --profile tui
 ```
 
 The installer creates the profile under `${DSH_HOME:-$HOME/.dsh}/profiles/tui`
 and does not replace an existing profile's settings. To share the build, send
-`release/ceulen-dsh-0.2.23.tgz`; the other machine needs no clone and no build.
+the generated tarball (`release/ceulen-dsh-0.2.24.tgz` for this version); the
+other machine needs no clone and no build.
 
 ### Develop from a checkout
 
@@ -199,7 +202,7 @@ not hot-reload.
 /ceulen doctor   # compatibility and optional-backend diagnostics
 ```
 
-`/ceulen` shows the release line (`ceulen-dsh 0.2.23 (stable)`), the pinned
+`/ceulen` shows the release line (`ceulen-dsh 0.2.24 (stable)`), the pinned
 Ceulen version, and which modules are mounted. The bundle composes 34 rows.
 
 ### Update
@@ -214,10 +217,11 @@ Then, inside the session:
 installs that version into the profile you are running. Quit and start `dsh tui`
 again to load it; plugin code is not hot-reloaded. Settings and sessions are kept.
 
-From a terminal it is one command as well, with the version written out:
+Once the target version is published on npm, install it from a terminal by
+writing out the version:
 
 ```sh
-dsh plugin --profile tui add ceulen-dsh@0.2.23
+dsh plugin --profile tui add ceulen-dsh@0.2.24
 ```
 
 `/ceulen upgrade` prints that line with your profile and the current version.
@@ -231,7 +235,7 @@ and `--apply` says so instead of changing where the bundle comes from.
 
 ### Release line
 
-`package.json` carries this bundle's own version (`0.2.23`) plus
+`package.json` carries this bundle's own version (`0.2.24`) plus
 `release: { line: "stable", distTag: "stable" }`. The upstream Ceulen version it
 tracks lives in `upstream.lock.json` (`0.31.0`). The update check follows the
 `stable` npm dist-tag only, and reports `unknown` when that tag is missing

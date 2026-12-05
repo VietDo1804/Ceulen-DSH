@@ -51,10 +51,10 @@ in the same command (keep `install.sh` beside the supplied tarball):
 It refuses to run without `dsh` and Node `>=22.19`, and `--dry-run` prints the
 exact `dsh plugin` invocation without touching anything.
 
-With only a tarball, no wrapper is required:
+With only a tarball, no wrapper is required. Use the filename of your asset:
 
 ```sh
-dsh plugin --profile tui add @deepseek-harness-tui/dsh-tui@0.20.2 file:/absolute/path/to/ceulen-dsh-0.2.23.tgz
+dsh plugin --profile tui add @deepseek-harness-tui/dsh-tui@0.20.2 file:/absolute/path/to/ceulen-dsh-0.2.24.tgz
 dsh --profile tui
 ```
 
