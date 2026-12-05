@@ -12,6 +12,13 @@ turn off.
 
 [All versions](#changelog) · [release pages](https://github.com/VietDo1804/Ceulen-DSH/releases)
 
+### 0.2.24 — 5 Dec 2026
+
+| | |
+|---|---|
+| **Measured: what codemode saves** | An agent that calls tools directly takes one model step per call, sends the whole conversation again at every step, and keeps every result in it. A codemode script makes its calls in one step and hands back only what it returns. Across 1,048 real sessions, 7,345 scripts ran 23,766 tool calls, a median of three each: about **31% fewer model steps** and **24% fewer input tokens** than the same calls made directly. One script made 100 calls and returned 612 characters. `node scripts/analyze-codemode-tokens.mjs` prints the same figures for your own sessions. [What codemode saves](#what-codemode-saves) |
+| **New: which web tool reads what** | `web_fetch` for a page whose URL you have, `web_search` for a topic. The guide comes with a 60-call comparison of DeepSeek Fetch and Brave LLM Context on the same URLs, and the script that ran it. [URL reading benchmark](#url-reading-benchmark-deepseek-fetch-vs-brave-llm-context) |
+
 ### 0.2.23 — 4 Dec 2026
 
 | | |
@@ -87,7 +94,7 @@ Fixes for what 0.2.18 added, found in a review of that release.
 | Stop an agent from deleting work you did not ask it to delete | `/classifier` and rule guards |
 | Keep an agent out of `.env`, your SSH keys and saved logins until you say so | the [secret-file guard](#secret-files) |
 | Take the project files back to an earlier message | [`/rewind-files`](#rewinding-files) |
-| Run many tool calls in one step and keep the noise out of the context | the `codemode` tool |
+| Run many tool calls in one step and keep the noise out of the context | the [`codemode` tool](#codemode): [about 31% fewer model steps](#what-codemode-saves) than direct calls |
 | Make an image and have the model look at it in the same step | [`web_image` and `read_image` inside codemode](#generating-images-web_image) |
 | Read, capture and click through web pages, your own dev server included | [`web_extract`, `web_screenshot`, `web_interact`](#web-tools) |
 | Get a good-looking page or explainer from a cheap model | [`ux_kit` and `ux_audit`](#pages-and-explainers-ux_kit) |
@@ -840,6 +847,79 @@ return results.map(result => result.status === 'fulfilled' ? result.value : Stri
 It is on by default. Turn it off in `/ceulen-config` → Tools → Codemode and
 restart DSH. Scripts run in a Node subprocess with the same trust as bash; it
 is not a security sandbox.
+
+#### What codemode saves
+
+An agent that calls tools directly works one model step at a time. The model
+asks for a call, the harness runs it, the result is added to the conversation,
+and the whole conversation goes to the model again for the next step. Three
+file reads are three steps, and all three files stay in the conversation until
+the session ends or is compacted.
+
+A codemode script makes its calls inside one step. The results stay in the
+script, and the model receives only what the script returns or logs.
+
+```text
+Direct calls: three reads                  Codemode: one script
+
+step 1  send 52k tokens         -> read A  step 1  send 52k tokens  -> script reads A, B, C
+step 2  send 52k + A            -> read B          and returns the lines that matter
+step 3  send 52k + A + B        -> read C  step 2  send 52k + those lines -> answer
+step 4  send 52k + A + B + C    -> answer
+```
+
+52k input tokens is the median conversation a step carried when it ran a
+script, in the sessions measured below.
+
+| | Direct tool calls | One codemode script |
+|---|---|---|
+| Model steps for N calls | About N. A model can put several calls in one step; in the sessions below it put in 1.19 on average | 1 |
+| The conversation is sent to the model | Once per step | Once |
+| A call's result | Enters the conversation whole and is sent again at every later step | Stays in the script. The model gets what the script returns: 6k characters at most by default, the rest goes to a file |
+| Choosing the next call from a result | A new step | A line of JavaScript |
+| Filtering, counting, joining results | The model reads everything and works it out | The script does it, and the model reads the answer |
+
+**Measured on real work.** The figures are from 1,048 DSH sessions run with
+this bundle between 22 Oct and 5 Dec 2026, on DeepSeek flash, GPT sol, GLM and
+other models. They are everyday coding sessions, not a benchmark.
+
+| | |
+|---|---|
+| Sessions that used codemode | 563 of 1,048 |
+| Scripts and the tool calls they ran | 7,345 scripts, 23,766 calls. Median 3 per script, 86% ran two or more, the largest ran 100 |
+| Calls per model step without codemode | 1.19, over the 484 sessions that never used it |
+| Model steps | 28,697 taken. The same calls made directly add about 12,900: **31% fewer steps with codemode** |
+| Input tokens | 3.37 billion sent. The same calls made directly add at least 1.08 billion: **24% fewer with codemode** |
+| What a script hands back | A median of 2,700 characters, and 91% stay within the 6k budget. The 100-call script fetched pages and wrote files, and returned 612 characters |
+
+How to read these figures:
+
+- **They are an estimate, not an A/B test.** The counts of scripts, calls,
+  steps and tokens are exact. The comparison assumes the model would have made
+  the same calls directly, at 1.19 calls a step.
+- **Tokens are not money.** 97% of that input was read from the provider's
+  cache, which costs less than fresh input. The bill falls by less than 24%.
+  Each step not taken is also one model round trip you do not wait for.
+- **The input figure is a floor.** It counts each spared step at the size the
+  conversation had when the script ran. Direct results would have made the
+  later steps larger, and that is not counted.
+- **A script costs output tokens to write**: a median of 701 characters. A
+  script that only wraps one call and returns its result whole saves nothing,
+  and its result tells the model to call that tool directly next time.
+- **Short results do not get shorter.** For `bash`, `read`, `grep` and `glob`,
+  an average of 1,154 characters per call reached the model through a script,
+  against 2,072 for direct calls. The medians go the other way (1,068 against
+  610): a script cuts the long results, and adds a little around a short one.
+
+To get the same figures for your own sessions:
+
+```sh
+node scripts/analyze-codemode-tokens.mjs          # every project under $DSH_HOME/sessions
+node scripts/analyze-codemode-tokens.mjs <dir>    # one project's or one session's folder
+```
+
+It reads the session logs with `zstdcat` and prints counts, sizes and token
+totals only: no prompt or result text.
 
 #### Pictures in codemode
 
@@ -1719,6 +1799,37 @@ For the stock behaviour, add this to your profile's `cordis.patch.yml`:
 
 Each version has a tarball and checksums on its
 [release page](https://github.com/VietDo1804/Ceulen-DSH/releases), where one exists.
+
+### 0.2.24 — 5 Dec 2026
+
+A documentation release: what codemode saves, measured, and which web tool to
+use for a URL or a topic. No tool changes its behaviour.
+
+- **Measured: codemode against direct tool calls.** See
+  [What codemode saves](#what-codemode-saves).
+  - Direct calls take about one model step each, and every step sends the
+    whole conversation again with every earlier result in it. A codemode
+    script makes its calls in one step and returns only what it chooses.
+  - In 1,048 sessions (22 Oct to 5 Dec 2026), 7,345 scripts ran 23,766 tool
+    calls: a median of three per script, the largest 100.
+  - Against the same calls made directly, at the 1.19 calls a step these
+    models make without codemode: about 31% fewer model steps and at least 24%
+    fewer input tokens. 97% of that input is cached input, so the saving in
+    money is smaller.
+  - It is an estimate from session logs, not an A/B test. The guide says what
+    it leaves out.
+- **Changed: `scripts/analyze-codemode-tokens.mjs`** reads every project under
+  `$DSH_HOME/sessions` by default and counts the calls each script made from
+  the list in its result (it guessed them from the script text before). It
+  prints the figures above for your own sessions.
+- **New: a guide to the web tools' routing.** `web_fetch` reads a page whose
+  URL is known; `web_search` researches a topic and falls back to DeepSeek
+  when Brave fails. The `web` skill tells the agent the same.
+- **New: a URL-reading benchmark.** 60 calls of DeepSeek Fetch and Brave LLM
+  Context on the same pages, with the results in
+  [URL reading benchmark](#url-reading-benchmark-deepseek-fetch-vs-brave-llm-context)
+  and the script in `scripts/bench-url-fetch.mjs`. Running it makes billable
+  API requests.
 
 ### 0.2.23 — 4 Dec 2026
 
