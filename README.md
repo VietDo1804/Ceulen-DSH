@@ -1243,6 +1243,54 @@ measured against Brave on four research questions with flash as the agent.
 Both gave the same facts. Deep search took the same time or longer, cost
 DeepSeek tokens, and the agent checked its answers again anyway.
 
+#### URL reading benchmark: DeepSeek Fetch vs Brave LLM Context
+
+With the pins above, **read a specific URL** using `web_fetch` (DeepSeek Fetch,
+then guarded local HTTP); **research a topic** using `web_search` (Brave, then
+DeepSeek search if Brave is unavailable or errors). Fetch individual search
+results only when you need the page itself. Do not silently replace a supplied
+URL with a nearby search result.
+
+On 2026-12-05, we ran 60 direct API calls from one host: eight URLs, three rounds
+per provider, then three rounds on two verified live replacement URLs. Provider
+order alternated, with a 20-second timeout and no DSH fallback. [DeepSeek Fetch]
+accepts a URL and returns Markdown. [Brave LLM Context] is not a URL-fetch API:
+we supplied each page's title plus a `site:` filter and counted only non-empty
+excerpts attributed to the requested URL. This gives Brave more than a bare URL.
+
+| Metric | DeepSeek Fetch | Brave LLM Context |
+|---|---:|---:|
+| Original exact-URL text hits | 18/24 | 18/24 |
+| Verified live HTML, including NASA retest | 21/21 | 21/21 |
+| Verified live RFC PDF | 0/3 | 3/3 (excerpts only) |
+| Median / p90 latency on 18 matched original hits | 171 ms / 11.04 s | 642 ms / 1.06 s |
+| Median words on those hits | 1,000 | 560 |
+| Expected phrases found on those hits | 45/54 | 39/54 |
+| Published price per 1,000 | $0.75 successful fetches | $5 requests ([Search pricing][Brave pricing]) |
+
+The first-round median on the six shared HTML hits was 3.65 s for DeepSeek
+and 0.90 s for Brave; repeat-round medians were 161/146 ms and 579/544 ms,
+respectively. We did not isolate caching. The two original misses were origin
+404s: DeepSeek returned 404, while Brave returned HTTP 200 with other URLs,
+including working replacements for both. The PDF result is evidence for one
+file, not a full-document extraction or a general PDF-support claim.
+
+Run the [benchmark script](scripts/bench-url-fetch.mjs) after building the
+checkout, with `DEEPSEEK_API_KEY` and `BRAVE_API_KEY` set in the environment
+or DSH credential store. These commands make billable API requests:
+
+```sh
+node scripts/bench-url-fetch.mjs             # original batch (48 requests)
+node scripts/bench-url-fetch.mjs --canonical # live replacements (12 requests)
+```
+
+Both commands print per-call JSON. The 60-call run was about $0.17 at list
+prices before credits; actual charges were not checked.
+
+[DeepSeek Fetch]: https://api-docs.deepseek.com/guides/search/
+[Brave LLM Context]: https://api-dashboard.search.brave.com/documentation/services/llm-context
+[Brave pricing]: https://api-dashboard.search.brave.com/documentation/pricing
+
 ### Generating images (`web_image`)
 
 `web_image` turns a prompt into PNG files in the project. Use it for a hero

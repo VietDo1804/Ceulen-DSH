@@ -10,6 +10,16 @@ all tools or backends from the upstream Pi web module.
 
 ## Choose the tool
 
+- **Specific page:** If the user gives a URL or asks to research a particular
+  page whose URL is known, use `web_fetch` (or `web_extract` for readable text).
+  With the TUI fetch pin, this reads the URL via DeepSeek Fetch first, then
+  guarded local HTTP if the API fails. Do not substitute Brave search snippets
+  for the requested page.
+- **Open-ended research:** Start with `web_search` (Brave first in the TUI).
+  Let the search provider fall back to DeepSeek if Brave is unavailable or
+  errors; do not call DeepSeek search in parallel. Fetch individual results only
+  when their page content is needed.
+
 | Need | Tool | Actual implementation |
 |---|---|---|
 | Search for sources | Native `web_search`, when declared | Configured native search provider; the bundle can register Brave. A query Brave fails on comes back as a DeepSeek deep-search answer (named as such) with its sources |
