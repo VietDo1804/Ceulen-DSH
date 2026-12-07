@@ -45,6 +45,10 @@ interface AgentState {
   /** `steering.cold` names hidden from this agent by the last sync. */
   held: string[]
   disposers: Array<() => void>
+  /** MCP servers whose instructions this agent's prompt shows as a note (`foldedInstructions`). */
+  folded: Set<string>
+  /** Servers the agent reached a tool of: their instructions stay in its prompt from then on. */
+  opened: Set<string>
 }
 
 /** Keyed by tool name. */
@@ -212,6 +216,64 @@ export function heldToolsNote(agent: unknown): string {
   ].join('\n')
 }
 
+/** Shorter instructions stay in the prompt: the note that replaces them is about 450 characters. */
+const MIN_FOLDED_INSTRUCTIONS = 1_500
+
+function stateOf(agent: unknown): AgentState | undefined {
+  const id = (agent as Partial<AgentLike> | undefined)?.session?.id
+  return id === undefined ? undefined : AGENTS.get(String(id))
+}
+
+/**
+ * What stands in for an MCP server's instructions in the prompt of an agent
+ * that holds that server's tools: a manual for tools the agent cannot see is
+ * paid on every request (one measured server's is 10k characters) and used in
+ * few sessions. The full text is back from the request after the agent reaches one
+ * of the tools (`openServerInstructions`) and then stays, because a tool result
+ * can be pruned and a manual must not be. `visible` are the tool names the agent
+ * is offered: a server with a tool still among them keeps its instructions, as
+ * that tool is called without a search. Undefined leaves the section alone.
+ */
+export function foldedInstructions(agent: unknown, server: string, text: string, visible: readonly string[]): string | undefined {
+  const state = stateOf(agent)
+  if (state === undefined) return undefined
+  const prefix = `mcp__${server}__`
+  const fold = text.length >= MIN_FOLDED_INSTRUCTIONS
+    && !state.opened.has(server)
+    && state.held.some(name => name.startsWith(prefix))
+    && !visible.some(name => name.startsWith(prefix))
+    // Without the dispatcher nothing could bring the text back.
+    && isModuleEnabled('tools', loadSettingsSync())
+  if (!fold) {
+    state.folded.delete(server)
+    return undefined
+  }
+  state.folded.add(server)
+  return [
+    `### MCP server: ${server}`,
+    '',
+    `This server's instructions (${text.length} characters) are held out of this prompt, like its tools, to save context. They replace this note as soon as you search or call one of its tools through ceulen_tools, e.g. ceulen_tools({ action: "search", query: "^${prefix}" }). Do that first when a task involves ${server}, and read the instructions before you run any of its tools.`,
+  ].join('\n')
+}
+
+/**
+ * The agent reached these held tools. Each server among them whose instructions
+ * were folded has them in the prompt from the next request on; those servers
+ * are returned so the caller can say so.
+ */
+export function openServerInstructions(agent: unknown, tools: readonly string[]): string[] {
+  const state = stateOf(agent)
+  if (state === undefined) return []
+  const opened: string[] = []
+  for (const tool of tools) {
+    const server = /^mcp__(.+?)__/.exec(tool)?.[1]
+    if (server === undefined || !state.folded.delete(server)) continue
+    state.opened.add(server)
+    opened.push(server)
+  }
+  return opened
+}
+
 /** Track agents and their route changes; once per process. */
 export function installRouteVariants(ctx: PluginContext): void {
   if (installed) return
@@ -219,7 +281,7 @@ export function installRouteVariants(ctx: PluginContext): void {
   ctx.on('agent/created', (payload: { agent?: ScopedAgent } | undefined) => {
     const agent = payload?.agent
     if (agent === undefined) return
-    const state: AgentState = { agent, key: undefined, held: [], disposers: [] }
+    const state: AgentState = { agent, key: undefined, held: [], disposers: [], folded: new Set(), opened: new Set() }
     AGENTS.set(String(agent.session.id), state)
     // A non-steered agent with nothing inherited needs no registration at all,
     // but the first sync also records its state for a later switch.

@@ -15,6 +15,7 @@ import type { ToolBudgetEntry } from '../../core/tools.js'
 import { isModuleEnabled, loadSettingsSync } from '../../core/settings.js'
 import { logLine } from '../../core/log.js'
 import { missingRequired, synthesizeUsage } from '../../core/toolguard.js'
+import { openServerInstructions } from '../../core/variants.js'
 
 export const name = 'ceulen-tools'
 export const inject = ['tools', 'commands']
@@ -80,7 +81,15 @@ function render(names: readonly string[]): string[] {
   return names.length <= MAX_DETAILED ? names.map(describeFully) : names.slice(0, MAX_LISTED).map(describe)
 }
 
-function search(query: string): string {
+/** Starts the result of a call that was held back for its server's instructions. */
+const NOT_RUN = 'Not run yet:'
+
+function instructionsNow(servers: readonly string[]): string {
+  const many = servers.length > 1
+  return `the instructions of MCP server${many ? 's' : ''} ${servers.map(server => `"${server}"`).join(', ')} were held out of your prompt and are in it from your next step on, under ${servers.map(server => `"### MCP server: ${server}"`).join(', ')}`
+}
+
+function search(query: string, agent?: unknown): string {
   let pattern: RegExp
   try {
     pattern = new RegExp(query, 'i')
@@ -93,10 +102,12 @@ function search(query: string): string {
     return pattern.test(entry.name) || pattern.test(`${entry.name} ${definition?.description ?? ''}`)
   })
   if (matches.length === 0) return `no cold tool matches /${query}/. ${entries().length} held: ${entries().map(entry => entry.name).join(', ')}`
+  const opened = openServerInstructions(agent, matches.map(entry => entry.name))
   return [
     `${matches.length} cold tool(s) matching /${query}/:`,
     ...render(matches.map(entry => entry.name)).map(block => `  ${block}`),
     ...(matches.length > MAX_DETAILED ? ['', `Search for one name (query: "^<name>$") to print its full description and argument types.`] : []),
+    ...(opened.length === 0 ? [] : ['', `Before you call these: ${instructionsNow(opened)}. Read them first.`]),
   ].join('\n')
 }
 
@@ -139,7 +150,7 @@ export function apply(ctx: PluginContext): void {
     outputSchema: {},
     render(args, value) {
       const record = args as { action?: unknown; name?: unknown; arguments?: unknown }
-      if (record?.action === 'call' && typeof record.name === 'string') {
+      if (record?.action === 'call' && typeof record.name === 'string' && !(typeof value === 'string' && value.startsWith(NOT_RUN))) {
         const definition = definitionFor(record.name)
         if (definition !== undefined) {
           try {
@@ -157,7 +168,7 @@ export function apply(ctx: PluginContext): void {
       if (action === 'search') {
         const query = typeof args.query === 'string' ? args.query.trim() : ''
         if (query === '') throw new Error('search needs a query regex')
-        return search(query)
+        return search(query, exec.agent)
       }
       if (action === 'list') return list()
       if (action !== 'call') throw new Error('action must be one of: search, list, call')
@@ -177,6 +188,9 @@ export function apply(ctx: PluginContext): void {
           ? `${toolName} is not cold; call it directly`
           : `unknown cold tool "${toolName}". Held: ${held.join(', ') || '(none)'}`)
       }
+      // A call that skipped the search: the server's manual comes before its first tool runs.
+      const opened = openServerInstructions(exec.agent, [toolName])
+      if (opened.length > 0) return `${NOT_RUN} ${instructionsNow(opened)}. Read them, then repeat this call if it still applies.`
       const toolArgs = args.arguments !== null && typeof args.arguments === 'object' && !Array.isArray(args.arguments) ? args.arguments : {}
       // This dispatch skips the registry's schema check a native tool is
       // written against, so restore it for those. A ceulen tool has its own

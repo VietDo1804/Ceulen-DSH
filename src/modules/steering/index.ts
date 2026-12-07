@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto'
 import { askedVerbatim, lookupReplacements, redirectText } from './bash-search.js'
 import { captureRedirectText, chromeScreenshotCalls } from './bash-capture.js'
 import { PLAYBOOK } from './playbook.js'
-import { heldToolsNote, installRouteVariants } from '../../core/variants.js'
+import { foldedInstructions, heldToolsNote, installRouteVariants } from '../../core/variants.js'
 import { userTextOf, UserWords } from '../../core/user-words.js'
 
 export const name = 'ceulen-steering'
@@ -94,6 +94,27 @@ export function apply(ctx: PluginContext): void {
     order: 87,
     interpolate: false,
     text: (context = {}) => heldToolsNote(context.scope),
+  })
+
+  // The same agent gets a note in place of each held server's instructions
+  // (DSH section `mcp:<server>`) until it reaches one of that server's tools.
+  ctx.on('system-prompt/assemble', async (_assembly: unknown, context: { agent?: unknown; scope?: unknown } | undefined, next: () => Promise<{ sections?: Array<{ name: string; text: string }> }>) => {
+    const assembly = await next()
+    const agent = context?.agent ?? context?.scope
+    if (agent === undefined) return assembly
+    let visible: string[] | undefined
+    for (const section of assembly.sections ?? []) {
+      if (!section.name.startsWith('mcp:') || section.text.length === 0) continue
+      try {
+        visible ??= ((ctx.get('tools', false) as { schemas?(scope?: unknown): readonly { name?: string }[] } | undefined)?.schemas?.(agent) ?? []).map(entry => String(entry.name ?? ''))
+      } catch {
+        // The offered list is unknown, so nothing says the tools are out of it.
+        return assembly
+      }
+      const note = foldedInstructions(agent, section.name.slice('mcp:'.length), section.text, visible)
+      if (note !== undefined) section.text = note
+    }
+    return assembly
   })
 
   // Nested codemode calls run through the same pipeline, so this sees

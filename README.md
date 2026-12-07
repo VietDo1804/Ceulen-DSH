@@ -1027,6 +1027,14 @@ then call; `tools['<full name>']` inside codemode). A call to a held tool by
 the short name an MCP server's instructions use (`openmotion_get_project`)
 is answered with the full name and the `ceulen_tools` call to make.
 
+When an agent holds every tool of an MCP server, that server's instructions
+(1,500 characters or more) are held too: the prompt shows a short note in
+their place. The first `ceulen_tools` search or call that names one of the
+server's tools puts the full instructions back for the rest of the session,
+and a call that skipped the search is held back once so the model reads them
+first. That first use costs one partial prompt-cache miss. With an empty
+`steering.cold`, the default, nothing is held and no prompt changes.
+
 ### Plan mode
 
 - A plan submitted through `exit_plan_mode` is saved to
