@@ -42,12 +42,21 @@ export interface PlanTask {
   readonly needs?: string
 }
 
+/** One check of the plan's `## Acceptance`: what a tester gives a verdict on. */
+export interface PlanCriterion {
+  /** A1, A2, … as the plan numbers them, or in the order it lists them; `LIVE` for the Delivery line. */
+  readonly id: string
+  readonly text: string
+}
+
 export interface LeadPlan {
   readonly title: string
   /** Task ids the plan lists: T1, T2, … */
   readonly tasks: readonly string[]
   /** One entry per task id, in the plan's order. */
   readonly rows: readonly PlanTask[]
+  /** The checks under `## Acceptance`, and `LIVE` when the plan ends live. */
+  readonly criteria: readonly PlanCriterion[]
   /** The first line under `## Delivery`: `Live: …` or `Not live: …`. */
   readonly delivery?: string
   /** Required headings the file lacks. */
@@ -219,17 +228,113 @@ export function deliveryLine(markdown: string): string | undefined {
   return undefined
 }
 
+const CRITERION_CHARS = 800
+/** A list item's marker, with the indent before it. */
+const ITEM = /^([ \t]*)(?:[-*+]|\d+[.)])[ \t]+(.*)$/
+/** A criterion id opening an item: `A1: …`, `**A2** — …`, `A3. …`. A cell range (`A1:BM2`) is not one. */
+const CRITERION_ID = /^(?:\*\*|__|`)?(A\d+)(?:\*\*|__|`)?[ \t]*(?::(?=[\s*_]|$)|\.(?=\s)|[—–·-](?=\s)|$)(?:\*\*|__)?[ \t]*(.*)$/
+
+/**
+ * The checks under `## Acceptance`, one per top-level list item or table row.
+ * An item that opens with an id (`A2: …`) keeps it; the others are numbered in
+ * the plan's order, because the plans leads write list their checks as plain
+ * bullets and a plan is not sent back for that. A tester gives one verdict per
+ * id: a 2026-12-02 tester wrote that a table was clipped at its right edge as
+ * a remark beside its passes, and nobody had to decide whether that was a fail.
+ */
+export function acceptanceCriteria(markdown: string): PlanCriterion[] {
+  const lines = markdown.split('\n')
+  const start = lines.findIndex(line => heading('Acceptance').test(line))
+  if (start === -1) return []
+  const items: { id?: string; text: string; kind: 'item' | 'row' | 'text' }[] = []
+  const add = (raw: string, kind: 'item' | 'row' | 'text'): void => {
+    const match = CRITERION_ID.exec(raw.trim())
+    items.push(match === null ? { text: raw.trim(), kind } : { id: match[1]!, text: (match[2] ?? '').trim(), kind })
+  }
+  let base: number | undefined
+  let open = false
+  for (const line of lines.slice(start + 1)) {
+    if (/^#{1,6}[ \t]/.test(line)) break
+    if (line.trim() === '') {
+      open = false
+      continue
+    }
+    if (line.trim().startsWith('|')) {
+      const cells = line.trim().replace(/^\||\|$/g, '').split('|').map(cell => cell.trim())
+      // The row above a separator is the table's header, not a check.
+      if (cells.every(cell => /^:?-+:?$/.test(cell) || cell === '')) {
+        if (items[items.length - 1]?.kind === 'row') items.pop()
+      } else add(cells.filter(cell => cell !== '').join(' · '), 'row')
+      open = false
+      continue
+    }
+    const item = ITEM.exec(line)
+    const indent = item === null ? undefined : item[1]!.replace(/\t/g, '  ').length
+    if (item !== null && (base === undefined || indent! <= base)) {
+      base ??= indent
+      add(item[2]!, 'item')
+      open = true
+      continue
+    }
+    const text = (item?.[2] ?? line).trim()
+    // A line that opens with an id is a check wherever it stands: the first live plan (2026-12-07) wrote
+    // `A1 — …`, `A2 — …` as four lines with no list marker, and they were read as one wrapped paragraph.
+    if (CRITERION_ID.test(text)) {
+      add(text, 'item')
+      open = true
+      continue
+    }
+    // A nested item or a wrapped line belongs to the check above it.
+    const last = items[items.length - 1]
+    if (open && last !== undefined) last.text = `${last.text} ${text}`.trim()
+    else {
+      add(text, 'text')
+      open = true
+    }
+  }
+  // Prose around a list introduces it; without a list or a table, each paragraph is a check.
+  const listed = items.some(item => item.kind !== 'text') ? items.filter(item => item.kind !== 'text') : items
+  const checks = listed.filter(item => item.text !== '' || item.id !== undefined)
+  const taken = new Set<string>()
+  for (const item of checks) {
+    if (item.id !== undefined && taken.has(item.id)) delete item.id
+    else if (item.id !== undefined) taken.add(item.id)
+  }
+  let next = 0
+  return checks.map(item => {
+    let id = item.id
+    if (id === undefined) {
+      do next += 1
+      while (taken.has(`A${next}`))
+      id = `A${next}`
+      taken.add(id)
+    }
+    const text = item.text.replace(/\s+/g, ' ')
+    return { id, text: text.length <= CRITERION_CHARS ? text : `${text.slice(0, CRITERION_CHARS - 1).trimEnd()}…` }
+  })
+}
+
+/** The plan's last step for a tester: the tester rows of its highest wave. */
+export function lastTesters(rows: readonly PlanTask[]): string[] {
+  const waves = rows.flatMap(row => (row.wave === undefined ? [] : [row.wave]))
+  if (waves.length === 0) return []
+  const last = Math.max(...waves)
+  return rows.filter(row => row.wave === last && ownerRole(row) === 'tester').map(row => row.id)
+}
+
 export function readPlan(markdown: string): LeadPlan {
   const title = /^#[ \t]+(.+)$/m.exec(markdown)?.[1]?.trim() ?? ''
   const tasks = [...new Set([...markdown.matchAll(TASK_ID)].map(match => match[1]!))]
   const delivery = deliveryLine(markdown)
+  // Where the user will meet the result is a check too, when the plan says the run ends there.
+  const criteria = [...acceptanceCriteria(markdown), ...(delivery !== undefined && /^live\b/i.test(delivery) ? [{ id: 'LIVE', text: delivery }] : [])]
   const missing: string[] = [
     ...(title === '' ? ['a `# title`'] : []),
     ...PLAN_SECTIONS.filter(name => !heading(name).test(markdown)).map(name => `\`## ${name}\``),
     ...(tasks.length === 0 ? ['task ids (T1, T2, …) under `## Tasks`'] : []),
     ...(heading('Delivery').test(markdown) && delivery === undefined ? ['a first line `Live: …` or `Not live: …` under `## Delivery`'] : []),
   ]
-  return { title: title === '' ? 'Plan' : title, tasks, rows: planTasks(markdown, tasks), ...(delivery === undefined ? {} : { delivery }), missing, hash: createHash('sha256').update(markdown).digest('hex') }
+  return { title: title === '' ? 'Plan' : title, tasks, rows: planTasks(markdown, tasks), criteria, ...(delivery === undefined ? {} : { delivery }), missing, hash: createHash('sha256').update(markdown).digest('hex') }
 }
 
 /** What the lead is told when it has no plan, or a plan that is not a plan yet. */
@@ -240,7 +345,7 @@ export const PLAN_SHAPE = [
   '## Scope — what changes, by subsystem; what is out of scope',
   '## Tasks — one row per task: id (T1, T2, …), owner role, write scope, the check that proves it done, its wave, what it needs from an earlier task ("—" when nothing)',
   '## Contract points — only when tasks meet at an interface: C1, C2, … with exact names, types, one example, who provides it and who consumes it',
-  '## Acceptance — the checks for the whole result',
+  '## Acceptance — the checks for the whole result, one per line with an id (A1, A2, …): what the user can observe and how it is checked',
   '## Delivery — first line `Live: <where the user will see the result when the run ends>` or `Not live: <what is left, and who does it>`; then the steps that get it there',
   '## Assumptions — everything you inferred and did not ask the user; "none" if there is nothing',
 ].join('\n')

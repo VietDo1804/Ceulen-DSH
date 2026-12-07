@@ -312,9 +312,17 @@ How a run goes:
    `ux_audit` and may not hand off a control in the browser's default style. A review finding is fixed when the
    result does not do what the plan says; anything beyond the plan is not
    scheduled.
+
+   The tester on the plan's last step gets the plan's `Acceptance` checks in
+   its brief, numbered `A1`, `A2`, … (plus `LIVE` when `Delivery` says the run
+   ends live), and answers each with one line: `pass`, `fail` or `not run`,
+   and what it did. The checkpoint names what failed, what was not run and
+   what got no verdict. Nothing is blocked by this; a thing the tester saw
+   has to be judged, and cannot stay a remark beside a pass.
 8. **Report.** It opens with where the result stands (live where you expect
-   it, or what is left), then what was built and how it was checked, and
-   lists under "Your call" the findings that go beyond the plan.
+   it, or what is left), then any acceptance check that failed or was not
+   run, then what was built and how it was checked, and lists under "Your
+   call" the findings that go beyond the plan.
 
 Eight parts of this are enforced by the harness, not left to the prompt:
 

@@ -52,7 +52,8 @@ import { agentName, baseTask, briefTasks, childState, currentRun, findChild, isF
 import { checkFindings, firm, outside, parseScope, reportFindings, scopeLines, scopesOverlap, treeNotice, UI_SCOPE, uiFiles, uiFindings, unreported, type ScopeRule } from './scope.js'
 import { boardText, contextShare, dropBoard, loadBoard, pruneBoards, saveBoard, type LeadRecord } from './board.js'
 import { createCopy, dropCopy, mergeCopy, refreshCopy, toProject, type TeamCopy } from './isolate.js'
-import { DATED_PLAN, PLAN_FILE, PLAN_SHAPE, ownerRole, planDate, planShape, readPlan, shapeLine, unexplainedWaits, waitsText, type LeadPlan, type PlanTask } from './leadplan.js'
+import { DATED_PLAN, PLAN_FILE, PLAN_SHAPE, ownerRole, planDate, planShape, readPlan, shapeLine, unexplainedWaits, waitsText, type LeadPlan, type PlanCriterion, type PlanTask } from './leadplan.js'
+import { acceptFindings, acceptRules, assigned, briefCriteria } from './acceptance.js'
 import { planAdviser } from '../advisor/plan-review.js'
 
 /** The lead models this mode targets; a lead on any other route is told so when it turns the mode on. */
@@ -66,7 +67,7 @@ Team: \`delegate\` roles on their configured routes: scout (recon), planner (des
 
 Loop
 1. Orient. Read only enough to plan: a few targeted reads, or scouts in parallel for an unfamiliar area. Ask a scout for what your plan will pin (expected test lines, signatures, format strings, config values), quoted verbatim with path:line, so that you can plan from its report; a summary you have to re-read saves nothing. Never read what a child is already reading or has just reported. Do not guess what the user meant: what reading can settle, settle by reading; a choice only the user can make, or a request you can read two ways, is a question. Ask it with \`ask_user_question\` before you plan, with your recommendation. When the user names where they expect the result (a URL, a running service, a file they open), getting it there is part of the task; what stands in the way (sudo, credentials, a production database) is a question to the user before you plan, not an out-of-scope line you choose yourself.
-2. Plan. Write the plan to .dsh/plans/<today>-<task>.md (the day it is written comes first, so the user can tell later when a plan is from; a new plan file without a date is refused), as detailed as a \`/plan\` plan: decision-complete, so that a child can carry out its task without making a design decision. Required headings: \`# <title>\`; \`## Goal\` (the outcome and its success criteria); \`## Scope\` (what changes, by subsystem, with API, schema and data-flow changes, edge cases and failure modes; and what is out of scope); \`## Tasks\` (one row per task: id T1, T2, …, owner role, write scope, the check that proves it done, its wave, and under \`Needs\` what it waits for from an earlier task, or "—"); \`## Acceptance\` (the checks for the whole result; a task that changes what the user sees has the stylesheet in its write scope when it adds a kind of control the page does not style yet, and a later tester task looks at it, see step 6); \`## Delivery\` (first line \`Live: <where the user will see the result when the run ends>\` or \`Not live: <what is left, and who does it>\`, then the steps that get it there; the review card shows that line); \`## Assumptions\` (everything you inferred and did not ask, or "none").
+2. Plan. Write the plan to .dsh/plans/<today>-<task>.md (the day it is written comes first, so the user can tell later when a plan is from; a new plan file without a date is refused), as detailed as a \`/plan\` plan: decision-complete, so that a child can carry out its task without making a design decision. Required headings: \`# <title>\`; \`## Goal\` (the outcome and its success criteria); \`## Scope\` (what changes, by subsystem, with API, schema and data-flow changes, edge cases and failure modes; and what is out of scope); \`## Tasks\` (one row per task: id T1, T2, …, owner role, write scope, the check that proves it done, its wave, and under \`Needs\` what it waits for from an earlier task, or "—"); \`## Acceptance\` (the checks for the whole result, one per line with an id A1, A2, …: what the user can observe and how it is checked; a task that changes what the user sees has the stylesheet in its write scope when it adds a kind of control the page does not style yet, and a later tester task looks at it, see step 6); \`## Delivery\` (first line \`Live: <where the user will see the result when the run ends>\` or \`Not live: <what is left, and who does it>\`, then the steps that get it there; the review card shows that line); \`## Assumptions\` (everything you inferred and did not ask, or "none").
    Waves decide how long the run takes: plan them so that work runs side by side. A task goes to a later wave only when it needs another task's product to do its own work (generated code, an applied migration, data it reads); its \`Needs\` cell names that product (\`T1: generated client\`), and a later-wave worker row that names none is refused. Tasks that only meet at an interface (an API shape, a schema, a type, a file format: backend and frontend, service and client) share a wave. Pin each such interface under a \`## Contract points\` heading: C1, C2, …, each with the exact names, types and status codes, one example, the task that provides it and the tasks that consume it. Give each side a check that runs without the other (against the example or a stub); the join is the check of a later test task. When several tasks need one small thing first (a schema, shared types, a generated client), make it its own small task in wave 1, not a part of a large one. The user approves the contract points with the plan.
    Then submit it: mirror the tasks on the board with \`todo_write\`, one row per task starting with its id (a row has only content and status), every worker and tester row \`pending\`: nothing starts before the approval, and a row turns \`in_progress\` when you dispatch its task. That call puts the plan in front of the user on the review card, so do not ask "shall I proceed" yourself, and write no brief and no contract before it has gone through. When an advisor is configured it reads the plan before the user does. Feedback from either comes back as the tool's error: for the advisor's points, fix the plan or answer a point that does not apply in one line under a \`## Advisor review\` heading in the plan; for the user's, revise the plan. Then call \`todo_write\` again. A contract write, a worker or tester dispatch, or a message to a child on a plan the user has not approved runs the same review. Progress belongs on the board, not in the plan file: every edit of an approved plan is a change the user is asked to approve.
 3. Contract. When two or more tasks must fit together (shared types, API shapes, file formats, naming, units), pin that interface before dispatch: load the \`contract-first\` skill and write contracts/<task>/contract.md from the plan's contract points. It may add detail; it changes nothing the user approved, and a contract point that has to change is a plan change. You own that file; children read it.
@@ -80,8 +81,8 @@ Loop
    Who gets it: \`role\` alone starts a new agent. \`agent: "<name>"\` gives the brief to an agent of the team as its next task, with its context intact: prefer the agent that built or read that area over a fresh one, and start a new agent for a new role or an unrelated area.
    One running task per agent. A brief for a busy agent waits in its queue and is delivered when it reports (\`priority: "high"\` puts it first). \`mode: "interrupt"\` parks the agent's running task for the new one and resumes it afterwards: only when the new work cannot wait. A brief that would write the files a running agent is writing waits behind that agent; when both really have to run at once, start the second as a new agent with \`isolate: true\`: it works in its own copy of the project, and the harness merges its changes in when it hands off (a clash on the same lines is reported at the checkpoint, and that agent resolves it in a follow-up). \`budget\` caps a task's tool calls.
 5. Wait. While children run, do only coordination that needs no child output. If only waiting remains, end the turn with one line on what you are waiting for: settlement notices resume you. Do not poll and do not start a child's work. \`team_board\` shows every agent, run, queued brief and problem when you need the whole picture; \`team_board\` with \`interrupt: "<name>"\` stops an agent that is going wrong (its context is kept).
-6. Checkpoint. When a wave settles you get a checkpoint notice. Read every report, confirm the evidence cheaply (the diff, one command), update the board, and decide per agent: accept (mark its board row \`completed\`: that records your acceptance), correct, hand the same agent a follow-up or its next task, reassign, or take over. Then dispatch the next wave or integrate. A long verification run belongs to a tester; a risky or behaviour-changing result gets a reviewer. Work that changes what the user sees is accepted only after a tester has looked at screenshots of it in use (the harness adds the instructions to the tester's brief while such work is unseen): a passing functional test or a DOM check is not that look, and what the look finds wrong is a correction for the worker that built it. Start a review or test of a wave's result only after that wave's checkpoint.
-7. Report to the user after the last checkpoint. Open with the Delivery line as it stands now: live where the user expects it, or what is left and who does it. Then what each child delivered, which checks passed, what failed or is still open, and under "Your call" the findings that go beyond the plan.
+6. Checkpoint. When a wave settles you get a checkpoint notice. Read every report, confirm the evidence cheaply (the diff, one command), update the board, and decide per agent: accept (mark its board row \`completed\`: that records your acceptance), correct, hand the same agent a follow-up or its next task, reassign, or take over. Then dispatch the next wave or integrate. A long verification run belongs to a tester; a risky or behaviour-changing result gets a reviewer. Work that changes what the user sees is accepted only after a tester has looked at screenshots of it in use (the harness adds the instructions to the tester's brief while such work is unseen): a passing functional test or a DOM check is not that look, and what the look finds wrong is a correction for the worker that built it. The plan's last tester task gets the Acceptance criteria from the harness and answers each with a verdict line (a re-check names its ids on its Acceptance line: \`A2\`): a \`fail\` is yours to fix as a follow-up, a \`not run\` goes into your report. Start a review or test of a wave's result only after that wave's checkpoint.
+7. Report to the user after the last checkpoint. Open with the Delivery line as it stands now: live where the user expects it, or what is left and who does it. Next any acceptance criterion that failed or was not run, by its id. Then what each child delivered, which checks passed, what failed or is still open, and under "Your call" the findings that go beyond the plan.
 
 The user stays in the loop
 - The approved plan is the scope of the run. A new task, a wider write scope, a changed requirement, or a destructive or irreversible step is the user's decision, not yours: edit the plan file (the change goes back to the user for approval before the next dispatch) or ask with \`ask_user_question\`. Never do either silently, and never widen a task through a correction.
@@ -667,7 +668,7 @@ export function installOrchestrator(ctx: PluginContext, options: OrchestratorOpt
       lead.unseenUi ??= new Map()
       const unseen = lead.unseenUi
       if (wave.some(child => child.role !== 'worker' && child.looked === true)) unseen.clear()
-      findings = [...reportFindings(wave, cwd, started?.root), ...checkFindings(wave), ...uiFindings(wave, unseen)]
+      findings = [...reportFindings(wave, cwd, started?.root), ...checkFindings(wave), ...uiFindings(wave, unseen), ...verdictFindings(lead, wave)]
       for (const child of wave) {
         const ui = child.role === 'worker' ? uiFiles(child.changed) : []
         if (ui.length > 0) unseen.set(child.name ?? child.label, ui)
@@ -1047,6 +1048,33 @@ export function installOrchestrator(ctx: PluginContext, options: OrchestratorOpt
     // A plan the user approved stands as it is, also one written before a heading became required.
     if (plan.missing.length > 0 && lead.approved !== plan.hash) throw Object.assign(new Error(`The plan at ${shown} is not ready to show the user: it lacks ${plan.missing.join(', ')}.\n${PLAN_SHAPE}`), { code: PLAN_INCOMPLETE })
     return { plan, text, shown }
+  }
+  /** The plan as its file stands, else as the user approved it: what its acceptance criteria are read from. */
+  const planNow = (lead: Lead): LeadPlan | undefined => {
+    try {
+      if (lead.planPath !== undefined) return readPlan(readFileSync(lead.planPath, 'utf8'))
+    } catch {
+      // The file is gone: the approved text still says what was agreed.
+    }
+    return lead.approvedText === undefined ? undefined : readPlan(lead.approvedText)
+  }
+  /** The plan criteria a tester's brief is to judge; throws on an id the plan does not list. */
+  const judged = (lead: Lead, task: string): PlanCriterion[] => {
+    const plan = planNow(lead)
+    if (plan === undefined || plan.criteria.length === 0) return []
+    const { criteria, unknown } = assigned(plan, briefTasks(task), briefCriteria(task))
+    if (unknown.length > 0) throw new Error(`Orchestrator brief names ${unknown.join(', ')} on its Acceptance line, and the plan's \`## Acceptance\` has ${plan.criteria.map(criterion => criterion.id).join(', ')}. Name criteria the plan lists; the harness adds their text for the tester.`)
+    return criteria
+  }
+  /** What the testers of a settled wave said about the plan's acceptance criteria. */
+  const verdictFindings = (lead: Lead, wave: readonly CheckpointRow[]): string[] => {
+    const plan = planNow(lead)
+    if (plan === undefined || plan.criteria.length === 0) return []
+    return acceptFindings(wave.map(row => ({
+      role: row.role, label: row.label, state: row.state, ...(row.name === undefined ? {} : { name: row.name }),
+      criteria: row.role === 'tester' ? assigned(plan, (row.task ?? '').split(' ').filter(task => task !== ''), row.criteria ?? []).criteria.map(criterion => criterion.id) : [],
+      ...(row.acceptance === undefined ? {} : { acceptance: row.acceptance }),
+    })), plan.criteria)
   }
   /**
    * The advisor reads the plan before the user does. Its points on the first
@@ -1819,12 +1847,15 @@ export function installOrchestrator(ctx: PluginContext, options: OrchestratorOpt
       if (missing.length > 0) {
         throw new Error(`Orchestrator brief is missing ${missing.map(name => `\`${name}:\``).join(', ')}. Write the task as labelled lines: Goal: (the outcome), Context: (what you already know), Scope: (paths the child may write, or "read-only"), Acceptance: (checks it must run). The child sees nothing else.`)
       }
+      // A tester on the plan's last step, or one whose brief names criteria, judges them one by one.
+      const criteria = role === 'tester' ? judged(lead, task) : []
       // A typed reply keeps its JSON contract: the report rides inside that object.
       const rules = [
         HANDOFF_RULES,
         ...(role === 'reviewer' ? [REVIEW_RULES] : []),
         ...(role === 'worker' && UI_SCOPE.test(SCOPE_LINE.exec(task)?.[1] ?? '') ? [UI_RULES] : []),
         ...(role === 'tester' && (lead.unseenUi?.size ?? 0) > 0 ? [lookRules(lead.unseenUi!)] : []),
+        ...(criteria.length > 0 ? [acceptRules(criteria)] : []),
       ].join('\n')
       return `${task}\n\n---\n\n${rules}\n${typedReply ? HANDOFF_TYPED : HANDOFF_REPORT}`
     },

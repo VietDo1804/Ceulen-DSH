@@ -8,6 +8,7 @@
 import { parseTodos, type TodoItem } from '../todoview/index.js'
 import { ASIDE, HEADED, changedWords, parseChanged, parseScope, type ScopeRule } from './scope.js'
 import type { TeamCopy } from './isolate.js'
+import { briefCriteria, parseAcceptance, type CriterionLine } from './acceptance.js'
 
 /**
  * What the lead decided about one run after its wave's checkpoint. `followed up`:
@@ -25,6 +26,8 @@ export interface TeamReport {
   checks?: boolean
   /** The report names a look at the rendered page (the runtime audit or a screenshot). */
   looked?: boolean
+  /** A tester's verdicts on the plan's acceptance criteria. */
+  acceptance?: readonly CriterionLine[]
 }
 
 /** One run of an agent inside a wave: a brief, or a correction. */
@@ -118,6 +121,8 @@ export interface TeamBrief {
   readonly goal?: string
   readonly scope?: string
   readonly acceptance?: string
+  /** Acceptance criteria of the plan the brief names (A1, LIVE). */
+  readonly criteria?: readonly string[]
 }
 
 export interface TeamChild {
@@ -146,6 +151,8 @@ export interface TeamChild {
   checks?: boolean
   /** The report names a look at the rendered page (the runtime audit or a screenshot). */
   looked?: boolean
+  /** A tester's verdicts on the plan's acceptance criteria, from its last report. */
+  acceptance?: readonly CriterionLine[]
   /** Prompt tokens of its last request, and its model's window. */
   context?: number
   contextWindow?: number
@@ -217,6 +224,9 @@ export interface CheckpointRow {
   readonly checks?: boolean
   /** Its report names a look at the rendered page. */
   readonly looked?: boolean
+  /** The acceptance criteria its brief named, and the verdicts its report gave. */
+  readonly criteria?: readonly string[]
+  readonly acceptance?: readonly CriterionLine[]
 }
 
 export type TeamPhase = 'plan' | 'contract' | 'dispatch' | 'review' | 'done'
@@ -263,11 +273,13 @@ export function parseBrief(task: string): TeamBrief {
   const goal = field(GOAL, task)
   const scope = field(SCOPE, task)
   const acceptance = field(ACCEPTANCE, task)
+  const criteria = briefCriteria(task)
   return {
     ...(tasks.length === 0 ? {} : { task: tasks.join(' ') }),
     ...(goal === undefined ? {} : { goal }),
     ...(scope === undefined ? {} : { scope }),
     ...(acceptance === undefined ? {} : { acceptance }),
+    ...(criteria.length === 0 ? {} : { criteria }),
   }
 }
 
@@ -355,7 +367,7 @@ export const runningEntries = (state: TeamState): TeamEntry[] => state.waves.fla
 export function reportOf(state: TeamState, entry: TeamEntry): TeamReport {
   if (entry.report !== undefined) return entry.report
   const child = state.children.get(entry.childId)
-  return child === undefined ? {} : { status: child.status, blocker: child.blocker, changed: child.changed, changedWords: child.changedWords, checks: child.checks, looked: child.looked }
+  return child === undefined ? {} : { status: child.status, blocker: child.blocker, changed: child.changed, changedWords: child.changedWords, checks: child.checks, looked: child.looked, acceptance: child.acceptance }
 }
 
 /** The plan task of one run, e.g. `T3` or `T3.f1`. */
@@ -655,6 +667,7 @@ export class TeamStore {
     delete child.changedWords
     delete child.checks
     delete child.looked
+    delete child.acceptance
     this.enter(state, childId, 'brief', now, true)
     this.emit()
     return true
@@ -680,6 +693,7 @@ export class TeamStore {
       child.changedWords = last.report?.changedWords
       child.checks = last.report?.checks
       child.looked = last.report?.looked
+      child.acceptance = last.report?.acceptance
     }
     child.tasks = Math.max(1, child.tasks - 1)
     this.emit()
@@ -701,6 +715,7 @@ export class TeamStore {
       delete child.changedWords
       delete child.checks
       delete child.looked
+      delete child.acceptance
       child.calls = 0
       child.budgetTold = false
       child.stallTold = false
@@ -755,6 +770,7 @@ export class TeamStore {
     delete child.changedWords
     delete child.checks
     delete child.looked
+    delete child.acceptance
     child.stallTold = false
     child.activeAt = now
     this.emit()
@@ -775,6 +791,7 @@ export class TeamStore {
       const child = state.children.get(entry.childId)!
       const report = reportOf(state, entry)
       const task = taskOf(state, entry)
+      const brief = entry.brief ?? child.brief
       return {
         role: child.role, label: entry.label ?? child.label, state: entry.state, id: entry.childId, wave: wave.index,
         ...(child.name === undefined ? {} : { name: child.name }), ...(task === undefined ? {} : { task }),
@@ -782,6 +799,7 @@ export class TeamStore {
         ...(report.changed === undefined ? {} : { changed: report.changed }), ...(report.changedWords === undefined ? {} : { words: report.changedWords }),
         ...(report.status === undefined ? {} : { status: report.status }), ...(report.checks === undefined ? {} : { checks: report.checks }),
         ...(report.looked === true ? { looked: true } : {}),
+        ...(brief?.criteria === undefined ? {} : { criteria: brief.criteria }), ...(report.acceptance === undefined ? {} : { acceptance: report.acceptance }),
       }
     })
   }
@@ -892,6 +910,9 @@ export class TeamStore {
     }
     if (CHECKS.test(text)) child.checks = true
     if (lookedAtPage(text)) child.looked = true
+    // Only a tester's verdicts count: a worker's `A1: pass` is the builder's own word.
+    const verdicts = child.role === 'tester' ? parseAcceptance(text) : []
+    if (verdicts.length > 0) child.acceptance = [...(child.acceptance ?? []).filter(old => !verdicts.some(line => line.id === old.id)), ...verdicts]
     if (status === undefined && blocker === undefined) return
     child.status = status ?? child.status
     child.blocker = blocker
