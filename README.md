@@ -12,6 +12,13 @@ turn off.
 
 [All versions](#changelog) · [release pages](https://github.com/VietDo1804/Ceulen-DSH/releases)
 
+### 0.2.25 — 7 Dec 2026
+
+| | |
+|---|---|
+| **New: a verdict for every acceptance check** | In orchestrator mode the tester on the plan's last step gets the plan's `Acceptance` checks, numbered `A1`, `A2`, … (plus `LIVE` when the run ends live), and answers each one with `pass`, `fail` or `not run` and what it did. The checkpoint names what failed and what got no verdict, so a thing the tester saw has to be judged and cannot stay a remark beside a pass. Nothing is blocked. [Orchestrator mode](#orchestrator-mode) |
+| **New: a held MCP server's instructions wait with its tools** | When `steering.cold` holds every tool of an MCP server, that server's instructions (1,500 characters or more) become a short note until one of its tools is first used. With one 10,000-character server held, a first request went from 23,319 to 20,357 tokens. Off by default. [Steering](#steering-for-deepseek-flash-routes) |
+
 ### 0.2.24 — 5 Dec 2026
 
 | | |
@@ -143,7 +150,7 @@ in the TUI app, so the bundle applies its [TUI patches](#tui-patches) to the
 installed `dsh-tui` and a notice asks for one restart. After that restart a new
 install runs in the `thread` UI style; `/theme style` changes it.
 
-To pin a published release, name it: `ceulen-dsh@0.2.24`, for example.
+To pin a published release, name it: `ceulen-dsh@0.2.25`, for example.
 
 ### Install a release tarball
 
@@ -153,7 +160,7 @@ then:
 
 ```sh
 npm install -g @deepseek-ai/dsh@0.2.2-rc.5
-dsh plugin --profile tui add @deepseek-harness-tui/dsh-tui@0.20.2 file:/absolute/path/to/ceulen-dsh-0.2.24.tgz
+dsh plugin --profile tui add @deepseek-harness-tui/dsh-tui@0.20.2 file:/absolute/path/to/ceulen-dsh-0.2.25.tgz
 dsh --profile tui
 ```
 
@@ -178,7 +185,7 @@ dsh --profile tui
 
 The installer creates the profile under `${DSH_HOME:-$HOME/.dsh}/profiles/tui`
 and does not replace an existing profile's settings. To share the build, send
-the generated tarball (`release/ceulen-dsh-0.2.24.tgz` for this version); the
+the generated tarball (`release/ceulen-dsh-0.2.25.tgz` for this version); the
 other machine needs no clone and no build.
 
 ### Develop from a checkout
@@ -209,7 +216,7 @@ not hot-reload.
 /ceulen doctor   # compatibility and optional-backend diagnostics
 ```
 
-`/ceulen` shows the release line (`ceulen-dsh 0.2.24 (stable)`), the pinned
+`/ceulen` shows the release line (`ceulen-dsh 0.2.25 (stable)`), the pinned
 Ceulen version, and which modules are mounted. The bundle composes 34 rows.
 
 ### Update
@@ -228,7 +235,7 @@ Once the target version is published on npm, install it from a terminal by
 writing out the version:
 
 ```sh
-dsh plugin --profile tui add ceulen-dsh@0.2.24
+dsh plugin --profile tui add ceulen-dsh@0.2.25
 ```
 
 `/ceulen upgrade` prints that line with your profile and the current version.
@@ -242,7 +249,7 @@ and `--apply` says so instead of changing where the bundle comes from.
 
 ### Release line
 
-`package.json` carries this bundle's own version (`0.2.24`) plus
+`package.json` carries this bundle's own version (`0.2.25`) plus
 `release: { line: "stable", distTag: "stable" }`. The upstream Ceulen version it
 tracks lives in `upstream.lock.json` (`0.31.0`). The update check follows the
 `stable` npm dist-tag only, and reports `unknown` when that tag is missing
@@ -1815,6 +1822,47 @@ For the stock behaviour, add this to your profile's `cordis.patch.yml`:
 
 Each version has a tarball and checksums on its
 [release page](https://github.com/VietDo1804/Ceulen-DSH/releases), where one exists.
+
+### 0.2.25 — 7 Dec 2026
+
+Orchestrator mode asks its last tester for a verdict on every acceptance
+check, and a held MCP server's instructions wait with its tools.
+
+- **New: a verdict per acceptance check.** See
+  [Orchestrator mode](#orchestrator-mode).
+  - The checks under a plan's `## Acceptance` are numbered `A1`, `A2`, …. A
+    plan that numbers them itself keeps its ids; one that lists plain bullets
+    is numbered in order and is not sent back. A `Delivery` line that opens
+    with `Live:` adds the check `LIVE`.
+  - The tester of the plan's last wave gets these checks in its brief, in the
+    plan's own words, and opens its report with one line for each:
+    `A1: pass — …`, `A2: fail — …`, `A3: not run — …`. A re-check names the
+    ids it is about on its `Acceptance:` line and gets only those.
+  - The checkpoint notice names a check that failed, one that was not run, a
+    pass with no evidence, and a check that got no verdict. A failed check is
+    a follow-up for the worker that built it; a check that was not run goes
+    into the lead's report.
+  - Nothing is blocked. Three earlier runs were replayed before this was
+    built: in each a tester had already checked the result where the user
+    would open it, so a gate would have changed nothing. What one of them
+    lost was a clipped table the tester mentioned beside its passes. In a
+    live run of the same task with this change the tester marked that check
+    `fail`, the worker fixed it, and the same tester passed it.
+- **New: a held MCP server's instructions are held with its tools.** See
+  [Steering](#steering-for-deepseek-flash-routes).
+  - An agent that holds every tool of an MCP server (`steering.cold`) paid for
+    that server's instructions on every request without seeing one of its
+    tools. Instructions of 1,500 characters or more are now replaced by a note
+    of about 450 characters.
+  - The first `ceulen_tools` search or call that names one of the server's
+    tools puts the full text back for the rest of the session. A call that
+    skipped the search is held back once, so the model reads the instructions
+    before the tool runs.
+  - Measured on `deepseek-v4.1-flash` with one 10,000-character server held:
+    the first request went from 23,319 to 20,357 tokens. The first use of the
+    server costs one partial prompt-cache miss.
+  - With an empty `steering.cold`, the default, nothing is held and no prompt
+    changes.
 
 ### 0.2.24 — 5 Dec 2026
 
