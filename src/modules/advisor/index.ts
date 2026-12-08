@@ -10,7 +10,7 @@ import { logLine } from '../../core/log.js'
 import { gitEvidence, touchedPaths } from './evidence.js'
 import { CONSULT_BUDGET, renderTurn, toolCallsInTurn, WATCH_BUDGET } from './transcript.js'
 import { parsePlanNotes, PLAN_SYSTEM, planReviewPrompt, setPlanAdviser, userRequests, type PlanAdviser } from './plan-review.js'
-import { runningEntries, team } from '../subagent/team.js'
+import { advisedThisTurn, runningEntries, team } from '../subagent/team.js'
 
 export const name = 'ceulen-advisor'
 export const inject = ['tools', 'commands', 'llm']
@@ -35,6 +35,12 @@ const PLAN_REVIEW_TIMEOUT_MS = 180_000
 function leadsRunningTeam(sessionId: string): boolean {
   const state = team.get(sessionId)
   return state !== undefined && runningEntries(state).length > 0
+}
+
+/** An orchestrator lead whose plan this advisor read at the plan gate in the turn that just ended. */
+function planReadThisTurn(sessionId: string): boolean {
+  const state = team.get(sessionId)
+  return state !== undefined && advisedThisTurn(state)
 }
 
 function skipsMainModel(agent: AgentLike, settings: ReturnType<typeof loadSettingsSync>): boolean {
@@ -204,6 +210,8 @@ export function apply(ctx: PluginContext): void {
     // The checkpoint and the team's reviewer cover a wave in flight; the
     // watcher comes back for the turn that reports with nothing running.
     if (leadsRunningTeam(key)) return
+    // Its plan went through the plan review in this turn: the points were made there, and the user has answered them.
+    if (planReadThisTurn(key)) return
     const messages = session.deriveMessages?.() ?? []
     if (messages.length === 0) return
     const toolCalls = toolCallsInTurn(messages)

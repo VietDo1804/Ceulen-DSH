@@ -209,10 +209,6 @@ function delegateTool(service: SubagentRuntimeLike, ctx: PluginContext, herdr: b
         enum: ['high', 'normal', 'low'],
         description: 'Orchestrator mode: where a queued brief stands in the queue. Default normal.',
       },
-      budget: {
-        type: 'number',
-        description: 'Orchestrator mode: tool calls this task may take before the agent is told to wrap up and report.',
-      },
       isolate: {
         type: 'boolean',
         description: 'Orchestrator mode, new worker or tester only: it works in its own copy of the project, so it can write files another agent is writing right now. Its changes are merged into the project when it hands off. Needs a git repository.',
@@ -324,7 +320,6 @@ function delegateTool(service: SubagentRuntimeLike, ctx: PluginContext, herdr: b
           ...(typeof input.name === 'string' && input.name.trim() !== '' ? { name: input.name.trim() } : {}),
           ...(input.mode === 'interrupt' || input.mode === 'queue' ? { mode: input.mode } : {}),
           ...(input.priority === 'high' || input.priority === 'low' || input.priority === 'normal' ? { priority: input.priority } : {}),
-          ...(typeof input.budget === 'number' && Number.isFinite(input.budget) && input.budget >= 1 ? { budget: Math.floor(input.budget) } : {}),
           ...(input.isolate === true ? { isolate: true } : {}),
           typed: name => schemaFor(name) !== undefined,
           start: (name, teamName, briefed, ownCwd) => start(roleByName(name) ?? role, briefed, teamName, ownCwd),

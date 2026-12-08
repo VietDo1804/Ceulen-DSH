@@ -72,6 +72,15 @@ const TASK_ID = /^[\s>*|#-]*(?:\*\*|__|`)?(T\d+)\b/gm
 const CELL_CHARS = 120
 const plain = (text: string): string => text.replace(/[*_`]+/g, '').replace(/\s+/g, ' ').trim().slice(0, CELL_CHARS)
 const cellsOf = (line: string): string[] => line.trim().replace(/^\||\|$/g, '').split('|').map(plain)
+const SCOPE_CHARS = 400
+/**
+ * A write-scope cell as paths: only the code marks go. `plain` also drops
+ * asterisks and underscores, which are part of a path (`src/**`,
+ * `src/__tests__/my_file.ts`), and cuts at 120 characters, in the middle of
+ * one. A follow-up is checked against this cell, so it has to hold what the
+ * plan wrote.
+ */
+const paths = (text: string): string => text.replace(/`+/g, '').replace(/\s+/g, ' ').trim().slice(0, SCOPE_CHARS)
 type Field = 'title' | 'owner' | 'scope' | 'needs'
 const COLUMNS: readonly { key: Field | 'wave'; name: RegExp }[] = [
   { key: 'owner', name: /owner|role|assignee/i },
@@ -115,7 +124,7 @@ export function planTasks(markdown: string, ids: readonly string[]): PlanTask[] 
       if (dotted !== null) {
         const parts = dotted[2]!.split('·').map(plain)
         put(dotted[1]!, 'owner', parts[0])
-        put(dotted[1]!, 'scope', parts[1])
+        put(dotted[1]!, 'scope', parts[1] === undefined ? undefined : paths(dotted[2]!.split('·')[1]!))
         wave(dotted[1]!, parts.find(part => /\bwave\b/i.test(part)))
         put(dotted[1]!, 'needs', parts.map(part => WAITS.exec(part)?.[1]?.trim()).find(part => part !== undefined))
         continue
@@ -132,6 +141,7 @@ export function planTasks(markdown: string, ids: readonly string[]): PlanTask[] 
       continue
     }
     const cells = cellsOf(line)
+    const written = line.trim().replace(/^\||\|$/g, '').split('|')
     if (cells.every(cell => /^:?-+:?$/.test(cell) || cell === '')) continue
     const id = /^T\d+$/.exec(cells[0] ?? '')?.[0]
     if (id === undefined) {
@@ -147,7 +157,7 @@ export function planTasks(markdown: string, ids: readonly string[]): PlanTask[] 
     }
     for (const [index, key] of columns ?? []) {
       if (key === 'wave') wave(id, cells[index])
-      else put(id, key, cells[index])
+      else put(id, key, key === 'scope' && written[index] !== undefined ? paths(written[index]!) : cells[index])
     }
   }
   return ids.map(id => ({ id, ...found.get(id) }))

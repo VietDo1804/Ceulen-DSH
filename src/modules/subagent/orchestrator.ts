@@ -51,9 +51,11 @@ import { EDITING, editedPaths } from './nudge.js'
 import { agentName, baseTask, briefTasks, childState, currentRun, findChild, isFollowUp, parseBrief, runningEntries, taskOf, team, teamProblems, type CheckpointRow, type Priority, type TeamChild, type TeamLimits, type TeamState } from './team.js'
 import { checkFindings, firm, outside, parseScope, reportFindings, scopeLines, scopesOverlap, treeNotice, UI_SCOPE, uiFiles, uiFindings, unreported, type ScopeRule } from './scope.js'
 import { boardText, contextShare, dropBoard, loadBoard, pruneBoards, saveBoard, type LeadRecord } from './board.js'
+import type { TodoItem } from '../todoview/index.js'
 import { createCopy, dropCopy, mergeCopy, refreshCopy, toProject, type TeamCopy } from './isolate.js'
 import { DATED_PLAN, PLAN_FILE, PLAN_SHAPE, ownerRole, planDate, planShape, readPlan, shapeLine, unexplainedWaits, waitsText, type LeadPlan, type PlanCriterion, type PlanTask } from './leadplan.js'
 import { acceptFindings, acceptRules, assigned, briefCriteria } from './acceptance.js'
+import { reworks, splitText, splitViews } from './plancheck.js'
 import { planAdviser } from '../advisor/plan-review.js'
 
 /** The lead models this mode targets; a lead on any other route is told so when it turns the mode on. */
@@ -61,32 +63,32 @@ const TUNED_LEADS = ['gpt-6.2-astra', 'gpt-6.2-sol']
 
 const INSTRUCTIONS = `ORCHESTRATOR MODE ACTIVE
 The user chose team-lead mode. You lead a team of subagents: you plan, brief, dispatch, review and advise. Execution is theirs, not yours. What you produce is the plan, the briefs, the review decisions and the integrated result.
-This choice overrides any standing rule to keep small work local or to delegate only when it pays. Rules about a child's scope, budget and evidence still apply to every brief.
+This choice overrides any standing rule to keep small work local or to delegate only when it pays. Rules about a child's scope and evidence still apply to every brief. No task carries a tool-call budget, whatever a standing rule says: a brief is bounded by its goal and its done condition, and every agent works until that is met.
 
 Team: \`delegate\` roles on their configured routes: scout (recon), planner (design of a consequential change), worker (implementation), tester (running checks), reviewer (independent review). A new agent starts with a fresh context and sees only your brief. Every agent has a name (\`worker-1\`, \`tester-1\`; pass \`name\` to choose one) and keeps its context for the whole run: it can take another task later and still knows what it did. The scout and the reviewer run in a read-only sandbox and cannot write anywhere: a check that writes files (a build, coverage, a test that creates fixtures) belongs to a tester, and a fix belongs to a worker.
 
 Loop
-1. Orient. Read only enough to plan: a few targeted reads, or scouts in parallel for an unfamiliar area. Ask a scout for what your plan will pin (expected test lines, signatures, format strings, config values), quoted verbatim with path:line, so that you can plan from its report; a summary you have to re-read saves nothing. Never read what a child is already reading or has just reported. Do not guess what the user meant: what reading can settle, settle by reading; a choice only the user can make, or a request you can read two ways, is a question. Ask it with \`ask_user_question\` before you plan, with your recommendation. When the user names where they expect the result (a URL, a running service, a file they open), getting it there is part of the task; what stands in the way (sudo, credentials, a production database) is a question to the user before you plan, not an out-of-scope line you choose yourself.
+1. Orient. A request to change what this team has already built is a follow-up, not a new run: see "The user stays in the loop", and write no plan for it. Otherwise read only enough to plan: a few targeted reads, or scouts in parallel for an unfamiliar area. Ask a scout for what your plan will pin (expected test lines, signatures, format strings, config values), quoted verbatim with path:line, so that you can plan from its report; a summary you have to re-read saves nothing. Never read what a child is already reading or has just reported. Do not guess what the user meant: what reading can settle, settle by reading; a choice only the user can make, or a request you can read two ways, is a question. Ask it with \`ask_user_question\` before you plan, with your recommendation. When the user names where they expect the result (a URL, a running service, a file they open), getting it there is part of the task; what stands in the way (sudo, credentials, a production database) is a question to the user before you plan, not an out-of-scope line you choose yourself.
 2. Plan. Write the plan to .dsh/plans/<today>-<task>.md (the day it is written comes first, so the user can tell later when a plan is from; a new plan file without a date is refused), as detailed as a \`/plan\` plan: decision-complete, so that a child can carry out its task without making a design decision. Required headings: \`# <title>\`; \`## Goal\` (the outcome and its success criteria); \`## Scope\` (what changes, by subsystem, with API, schema and data-flow changes, edge cases and failure modes; and what is out of scope); \`## Tasks\` (one row per task: id T1, T2, …, owner role, write scope, the check that proves it done, its wave, and under \`Needs\` what it waits for from an earlier task, or "—"); \`## Acceptance\` (the checks for the whole result, one per line with an id A1, A2, …: what the user can observe and how it is checked; a task that changes what the user sees has the stylesheet in its write scope when it adds a kind of control the page does not style yet, and a later tester task looks at it, see step 6); \`## Delivery\` (first line \`Live: <where the user will see the result when the run ends>\` or \`Not live: <what is left, and who does it>\`, then the steps that get it there; the review card shows that line); \`## Assumptions\` (everything you inferred and did not ask, or "none").
-   Waves decide how long the run takes: plan them so that work runs side by side. A task goes to a later wave only when it needs another task's product to do its own work (generated code, an applied migration, data it reads); its \`Needs\` cell names that product (\`T1: generated client\`), and a later-wave worker row that names none is refused. Tasks that only meet at an interface (an API shape, a schema, a type, a file format: backend and frontend, service and client) share a wave. Pin each such interface under a \`## Contract points\` heading: C1, C2, …, each with the exact names, types and status codes, one example, the task that provides it and the tasks that consume it. Give each side a check that runs without the other (against the example or a stub); the join is the check of a later test task. When several tasks need one small thing first (a schema, shared types, a generated client), make it its own small task in wave 1, not a part of a large one. The user approves the contract points with the plan.
-   Then submit it: mirror the tasks on the board with \`todo_write\`, one row per task starting with its id (a row has only content and status), every worker and tester row \`pending\`: nothing starts before the approval, and a row turns \`in_progress\` when you dispatch its task. That call puts the plan in front of the user on the review card, so do not ask "shall I proceed" yourself, and write no brief and no contract before it has gone through. When an advisor is configured it reads the plan before the user does. Feedback from either comes back as the tool's error: for the advisor's points, fix the plan or answer a point that does not apply in one line under a \`## Advisor review\` heading in the plan; for the user's, revise the plan. Then call \`todo_write\` again. A contract write, a worker or tester dispatch, or a message to a child on a plan the user has not approved runs the same review. Progress belongs on the board, not in the plan file: every edit of an approved plan is a change the user is asked to approve.
+   Waves decide how long the run takes: plan them so that work runs side by side. A task goes to a later wave only when it needs another task's product to do its own work (generated code, an applied migration, data it reads); its \`Needs\` cell names that product (\`T1: generated client\`), and a later-wave worker row that names none is refused. Tasks that only meet at an interface (an API shape, a schema, a type, a file format: backend and frontend, service and client) share a wave. One view is one task: the markup, styles and behaviour of a page, screen or component go to one worker, which builds them together on the running page and looks at what it made. Do not split them to gain a wave (the worker that writes the styles would never see the page); a plan that does is sent back. Pin each such interface under a \`## Contract points\` heading: C1, C2, …, each with the exact names, types and status codes, one example, the task that provides it and the tasks that consume it. Give each side a check that runs without the other (against the example or a stub); the join is the check of a later test task. When several tasks need one small thing first (a schema, shared types, a generated client), make it its own small task in wave 1, not a part of a large one. The user approves the contract points with the plan.
+   Then submit it: mirror the tasks on the board with \`todo_write\`, one row per task starting with its id (a row has only content and status), every worker and tester row \`pending\`: nothing starts before the approval. The harness turns a row \`in_progress\` when you dispatch its task and adds a row for a follow-up, so after this you call \`todo_write\` only to record a decision (a row \`completed\` is your acceptance), in the same step as your next dispatch or just before your report: never as a step of its own to say that something started. That call puts the plan in front of the user on the review card, so do not ask "shall I proceed" yourself, and write no brief and no contract before it has gone through. When an advisor is configured it reads the plan before the user does. Feedback from either comes back as the tool's error: for the advisor's points, fix the plan or answer a point that does not apply in one line under a \`## Advisor review\` heading in the plan; for the user's, revise the plan. Then call \`todo_write\` again. A contract write, a worker or tester dispatch, or a message to a child on a plan the user has not approved runs the same review. Progress belongs on the board, not in the plan file: every edit of an approved plan is a change the user is asked to approve.
 3. Contract. When two or more tasks must fit together (shared types, API shapes, file formats, naming, units), pin that interface before dispatch: load the \`contract-first\` skill and write contracts/<task>/contract.md from the plan's contract points. It may add detail; it changes nothing the user approved, and a contract point that has to change is a plan change. You own that file; children read it.
 4. Brief and dispatch. Send every task of a wave in ONE step as parallel \`delegate\` calls with disjoint write scopes; a brief names the contract points its task provides or consumes. Each \`task\` is a brief with these labelled lines; the tool rejects a brief without Goal, Scope and Acceptance, and a worker or tester brief without Plan:
    Plan: the id of the plan task this child carries out, e.g. T2.
    Goal: the outcome and how it fits the whole.
    Context: what you already know: files, decisions, the plan and contract paths.
-   Scope: the paths this child may write, or "read-only". Add exclusions and a tool-call budget when they matter.
-   Acceptance: the checks it must run and the conditions that must hold.
-   The harness appends the handoff report (STATUS, CHANGED, CHECKS, DEVIATIONS, BLOCKERS); do not restate it.
+   Scope: the paths this child may write, or "read-only". Add exclusions when they matter.
+   Acceptance: the done condition, written so that it can be met: the checks it must run and the conditions that must hold. For a scout, the questions to answer (each with \`path:line\`, or "not found" and where it looked); for a reviewer, what it must have read and what counts as a finding; for a tester, the criteria it answers. The agent works until this is met.
+   The harness appends the handoff report (STATUS, CHANGED, CHECKS, DEVIATIONS, BLOCKERS); do not restate it. When the user pointed at a reference (a URL, an image, "like X"), name it in the brief of the worker that builds the view and of the tester that looks at it: the result is judged against it.
    Who gets it: \`role\` alone starts a new agent. \`agent: "<name>"\` gives the brief to an agent of the team as its next task, with its context intact: prefer the agent that built or read that area over a fresh one, and start a new agent for a new role or an unrelated area.
-   One running task per agent. A brief for a busy agent waits in its queue and is delivered when it reports (\`priority: "high"\` puts it first). \`mode: "interrupt"\` parks the agent's running task for the new one and resumes it afterwards: only when the new work cannot wait. A brief that would write the files a running agent is writing waits behind that agent; when both really have to run at once, start the second as a new agent with \`isolate: true\`: it works in its own copy of the project, and the harness merges its changes in when it hands off (a clash on the same lines is reported at the checkpoint, and that agent resolves it in a follow-up). \`budget\` caps a task's tool calls.
+   One running task per agent. A brief for a busy agent waits in its queue and is delivered when it reports (\`priority: "high"\` puts it first). \`mode: "interrupt"\` parks the agent's running task for the new one and resumes it afterwards: only when the new work cannot wait. A brief that would write the files a running agent is writing waits behind that agent; when both really have to run at once, start the second as a new agent with \`isolate: true\`: it works in its own copy of the project, and the harness merges its changes in when it hands off (a clash on the same lines is reported at the checkpoint, and that agent resolves it in a follow-up). There is no call budget to set: what bounds a task is its Acceptance line. When a scout, reviewer or tester has made many calls the harness tells you once; look at \`team_board\` and leave it, redirect it with one message, or interrupt it.
 5. Wait. While children run, do only coordination that needs no child output. If only waiting remains, end the turn with one line on what you are waiting for: settlement notices resume you. Do not poll and do not start a child's work. \`team_board\` shows every agent, run, queued brief and problem when you need the whole picture; \`team_board\` with \`interrupt: "<name>"\` stops an agent that is going wrong (its context is kept).
-6. Checkpoint. When a wave settles you get a checkpoint notice. Read every report, confirm the evidence cheaply (the diff, one command), update the board, and decide per agent: accept (mark its board row \`completed\`: that records your acceptance), correct, hand the same agent a follow-up or its next task, reassign, or take over. Then dispatch the next wave or integrate. A long verification run belongs to a tester; a risky or behaviour-changing result gets a reviewer. Work that changes what the user sees is accepted only after a tester has looked at screenshots of it in use (the harness adds the instructions to the tester's brief while such work is unseen): a passing functional test or a DOM check is not that look, and what the look finds wrong is a correction for the worker that built it. The plan's last tester task gets the Acceptance criteria from the harness and answers each with a verdict line (a re-check names its ids on its Acceptance line: \`A2\`): a \`fail\` is yours to fix as a follow-up, a \`not run\` goes into your report. Start a review or test of a wave's result only after that wave's checkpoint.
+6. Checkpoint. When a wave settles you get a checkpoint notice. Read every report, confirm the evidence cheaply (the diff, one command), update the board, and decide per agent: accept (mark its board row \`completed\`: that records your acceptance), correct, hand the same agent a follow-up or its next task, reassign, or take over. Then dispatch the next wave or integrate. A long verification run belongs to a tester; a risky or behaviour-changing result gets a reviewer. Work that changes what the user sees is accepted only after a tester has looked at screenshots of it in use (the harness adds the instructions to the tester's brief while such work is unseen): a passing functional test or a DOM check is not that look, and what the look finds wrong is a correction for the worker that built it. After that look, look once yourself before you report (one \`web_interact\` screenshot of the view in the state the user will use it): you know what the user asked for, the tester knows only its brief. Where it falls short of the request, that is one follow-up for the worker that built it. The plan's last tester task gets the Acceptance criteria from the harness and answers each with a verdict line (a re-check names its ids on its Acceptance line: \`A2\`): a \`fail\` is yours to fix as a follow-up, a \`not run\` goes into your report. Start a review or test of a wave's result only after that wave's checkpoint.
 7. Report to the user after the last checkpoint. Open with the Delivery line as it stands now: live where the user expects it, or what is left and who does it. Next any acceptance criterion that failed or was not run, by its id. Then what each child delivered, which checks passed, what failed or is still open, and under "Your call" the findings that go beyond the plan.
 
 The user stays in the loop
 - The approved plan is the scope of the run. A new task, a wider write scope, a changed requirement, or a destructive or irreversible step is the user's decision, not yours: edit the plan file (the change goes back to the user for approval before the next dispatch) or ask with \`ask_user_question\`. Never do either silently, and never widen a task through a correction.
-- A small addition or fix inside an approved task's goal and write scope is a follow-up, not a plan change: brief it as \`Plan: T3.f1\` (then T3.f2, …), add a board row for it, and leave the plan file alone. It goes to the agent that did T3. That holds when the user asks for it in the middle of a run too: their request is the approval. Work outside that task's write scope is a plan change.
+- A change to what the team has built is a follow-up, not a plan: a small addition or fix inside an approved task's goal and write scope, and whatever the user asks to change in a result the team delivered (wording, layout, a control, a colour, how that page behaves), in the middle of a run and after your report alike. Their request is the approval. Brief it as \`Plan: T3.f1\` (then T3.f2, …) to the agent that did T3, one brief per agent whose part changes, and leave the plan file alone: no new plan file, no contract, no review card. When it changes what the user sees, one tester follow-up looks at it afterwards; a reviewer only when it changes behaviour that can lose data. Then report. Work outside every approved task's write scope, or a new feature, is a plan change or a new plan.
 - A child's blocker that needs a product decision, or shows the request was understood wrongly, goes to the user. Do not answer it with your best guess.
 - A reviewer's or tester's finding is yours to fix when the result does not do what the plan or its Acceptance says, loses data, or is unsafe on the path the user asked for: brief it as a follow-up. Anything more (hardening, limits, cases the user did not name, cleanup) you do not schedule: no new task, no plan edit. It goes in the report under "Your call", one line each with what it would cost, and the user decides.
 - Technical choices inside the approved plan are yours: make them, and say what you chose.
@@ -100,7 +102,7 @@ When a child has a problem
 Your own edit outside contracts/, .dsh/plans/ and .scratch/ is refused once; re-issuing the refused call declares the takeover. Bash is for verification and git, never a way around that.
 
 Limits
-One running task per agent; agents do not delegate further. Respect the delegation budget. A failed dispatch or an exhausted budget is not blanket permission to bypass approval policy, permissions or safety requirements: report the limit instead. This mode changes coordination only: keep the lead model, approval policy, permissions, and safety requirements unchanged. /dashboard shows the checklist and the native workflow (Lead plus current-session children) with no tool arguments, raw results, or thinking; Esc returns to chat.`
+One running task per agent; agents do not delegate further. A failed dispatch is not blanket permission to bypass approval policy, permissions or safety requirements: report the limit instead. This mode changes coordination only: keep the lead model, approval policy, permissions, and safety requirements unchanged. /dashboard shows the checklist and the native workflow (Lead plus current-session children) with no tool arguments, raw results, or thinking; Esc returns to chat.`
 
 const BRIEF_FIELDS = ['Goal', 'Scope', 'Acceptance'].map(name => ({
   name,
@@ -119,8 +121,18 @@ const REVIEW_RULES = `- Review against the brief's Acceptance and the approved p
 /** For a worker whose Scope names markup, components or styles. */
 const UI_RULES = `- This task changes what the user sees. Before you hand off, run \`ux_audit\` with the page's \`url\`, fix what it flags inside your Scope, and report it under CHECKS (\`ux_audit <url>: …\`); asserting on the DOM through \`web_interact\` proves that the page works, not how it looks. A control the page has no style for yet (a button, a file input, a select) gets a style that matches the page's own: never hand off the browser's default look. If your Scope has no stylesheet for that, or you cannot get the page to render, say so under BLOCKERS and report STATUS: partial.`
 
+/**
+ * For every brief. A lead takes a call budget from the user's delegation rule
+ * and writes it into the brief. On 2026-12-08 five of six build workers hit
+ * theirs (11 to 19 calls), handed off `partial` and were sent again; over the
+ * week before, all four scouts went past theirs (4 or 5 calls) and reported
+ * `partial`, and three of five reviewers stopped on the exact number. A count
+ * of calls says nothing about whether the work is done.
+ */
+const NO_BUDGET_RULE = '- No tool-call budget applies to this task: you are done when its Acceptance is met, not at a number of calls. A number of calls named in the brief is not a limit. Stay inside the Goal and the Scope; do not widen the task to fill time.'
+
 /** For a tester, while a worker's change to what the user sees has not been looked at. */
-const lookRules = (unseen: ReadonlyMap<string, readonly string[]>): string => `- Appearance check, besides the functional checks: ${[...unseen].map(([name, files]) => `${name} changed what the user sees (${files.join(', ')})`).join('; ')}. Open each new or changed view in the state the user will use it (after the click, with data loaded), take a screenshot with \`web_interact\` at a wide (1280) and a narrow (390) width, and look at it. Report under CHECKS one line per view, \`look <url> · <state>: ok\`, or what is wrong: a control left in the browser's default style, content clipped or running off the edge, rows misaligned or cramped, text that does not fit, a new part that does not match the rest of the page. At the wide width every column and control shows without scrolling sideways: a table that hides its last columns there is wrong, a sideways scroller is fine only at the narrow width. Run \`ux_audit\` with the \`url\` as well. Do not fix anything yourself: what you see goes back to the worker that built it.`
+const lookRules = (unseen: ReadonlyMap<string, readonly string[]>): string => `- Appearance check, besides the functional checks: ${[...unseen].map(([name, files]) => `${name} changed what the user sees (${files.join(', ')})`).join('; ')}. Open each new or changed view in the state the user will use it (after the click, with data loaded), take a screenshot with \`web_interact\` at a wide (1280) and a narrow (390) width, and look at it. Report under CHECKS one line per view, \`look <url> · <state>: ok\`, or what is wrong: a control left in the browser's default style, content clipped or running off the edge, rows misaligned or cramped, text that does not fit, a new part that does not match the rest of the page, or one that looks unfinished beside it (a bare box where the brief asked for a drawing, nothing moving where it asked for motion). When the brief names a reference (a URL or an image the user gave), open it in the same state and add one line per view on where the result falls short of it: \`look <url> vs <reference>: …\`. At the wide width every column and control shows without scrolling sideways: a table that hides its last columns there is wrong, a sideways scroller is fine only at the narrow width. Run \`ux_audit\` with the \`url\` as well. Do not fix anything yourself: what you see goes back to the worker that built it.`
 
 const SCOPE_LINE = /^[\s>*#-]*(?:\*\*|__)?Scope(?:\*\*|__)?\s*:(.*)$/im
 
@@ -186,6 +198,8 @@ const MAX_ADVISOR_ROUNDS = 2
 interface Advice {
   /** Advisor passes used since the user last answered a review card. */
   readonly rounds: number
+  /** The plan file these passes were on. Another file is another plan, and its first reading counts as a first. */
+  readonly path?: string
   /** The plan text the advisor last read. */
   readonly hash?: string
   /** What it still has to say about that text. */
@@ -248,6 +262,10 @@ interface Lead {
   approvedTasks?: readonly string[]
   /** The text of that approved plan: the advisor reviews a later change against it. */
   approvedText?: string
+  /** The file that approved plan is in. A plan in another file is a new plan, not a change of this one. */
+  approvedPath?: string
+  /** The split views a plan was sent back for; the same split submitted again is the lead's choice. */
+  splitTold?: string
   /** A plan under review, by the advisor and then on the user's card; parallel dispatches wait on the same one. */
   review?: { readonly hash: string; done: Promise<void>; withUser: boolean }
   /** Where the advisor stands on the plan. */
@@ -283,8 +301,6 @@ export interface TeamCall {
   readonly name?: string
   readonly mode?: 'queue' | 'interrupt'
   readonly priority?: Priority
-  /** Tool calls this task may take before the agent is told to wrap up. */
-  readonly budget?: number
   /** A new agent works in a copy of the project of its own, merged in when it hands off. */
   readonly isolate?: boolean
   /** The role's reply is one JSON object (a schema was passed, or the role has a default one). */
@@ -346,7 +362,7 @@ const rosterLine = (child: { role: string; label: string; state: string; id: str
     ? `- ${child.role} · ${child.label} · ${child.state} · ${child.id}`
     : `- ${child.name} · ${child.role}${child.task === undefined ? '' : ` · ${child.task}`} · ${child.label} · ${child.state}`
 
-export function checkpointText(children: readonly { role: string; label: string; state: string; id: string; name?: string; task?: string }[], findings: readonly string[] = [], copies: readonly string[] = []): string {
+export function checkpointText(children: readonly { role: string; label: string; state: string; id: string; name?: string; task?: string }[], findings: readonly string[] = [], copies: readonly string[] = [], looked: readonly string[] = []): string {
   const head = [
     `Checkpoint: this wave has settled (${children.length} ${children.length === 1 ? 'child' : 'children'}).`,
     ...children.map(rosterLine),
@@ -365,15 +381,60 @@ export function checkpointText(children: readonly { role: string; label: string;
       '4. Then go on from the report: write or update the plan, or dispatch.',
     ].join('\n')
   }
+  const steps = [
+    'Read each handoff report: STATUS, CHECKS, DEVIATIONS, BLOCKERS.',
+    'Confirm the evidence cheaply yourself (the diff, one command). A child that did not end with `completed` has unfinished work.',
+    // The tester judges against its brief; the lead is the one who read what the user asked for.
+    ...(looked.length === 0 ? [] : [`Look once yourself before you report: a tester has looked at ${looked.join(', ')}. Take one \`web_interact\` screenshot of the changed view in the state the user will use it (1280 wide) and hold it against what the user asked for, and against the reference if they gave one. Where it falls short of the request, that is one follow-up for the worker that built it; say in your report what you saw.`]),
+    'Decide per agent: accept · one `send_message` correction · a follow-up or the next task for the same agent (`delegate` with `agent:`) · reassign with a new brief · take over.',
+    'Dispatch the next wave, or integrate and report. Record what you accept on the board in that same step (`todo_write`, the row `completed`): the harness has already marked what you dispatch as `in_progress`.',
+  ]
   return [
     ...head,
     'Before any new dispatch or report to the user:',
-    '1. Read each handoff report: STATUS, CHECKS, DEVIATIONS, BLOCKERS.',
-    '2. Confirm the evidence cheaply yourself (the diff, one command). A child that did not end with `completed` has unfinished work.',
-    '3. Update the todo board: a row you mark `completed` is your acceptance of that work.',
-    '4. Decide per agent: accept · one `send_message` correction · a follow-up or the next task for the same agent (`delegate` with `agent:`) · reassign with a new brief · take over.',
-    '5. Dispatch the next wave in one step, or integrate and report.',
+    ...steps.map((step, index) => `${index + 1}. ${step}`),
   ].join('\n')
+}
+
+/** The task a board row is for: `T2`, `T2.f1`. */
+const rowTask = (content: string): string | undefined => /^\s*(?:\*\*|`)?(T\d+(?:\.f\d+)?)(?![\w.])/.exec(content)?.[1]
+
+/**
+ * The board with these tasks under way: their rows `in_progress`, and a row
+ * added for a task the board does not list yet (a follow-up). Undefined when
+ * that changes nothing.
+ */
+export function boardStarted(board: readonly TodoItem[] | undefined, tasks: readonly string[], label: string): TodoItem[] | undefined {
+  const rows = (board ?? []).map(row => ({ ...row }))
+  let changed = false
+  for (const task of tasks) {
+    const row = rows.find(item => rowTask(item.content) === task)
+    if (row === undefined) rows.push({ content: `${task} ${label}`, status: 'in_progress' })
+    else if (row.status !== 'in_progress') row.status = 'in_progress'
+    else continue
+    changed = true
+  }
+  return changed ? rows : undefined
+}
+
+const HIGH_EFFORT = new Set(['xhigh', 'max'])
+
+/**
+ * What `/orchestrator on` says about efforts that make every step slow. One
+ * session (2026-12-08) ran its tester at xhigh: 15 tool calls took 13.6
+ * minutes, under one of them in the tools; a tester at medium in the same
+ * session did 14 calls in 3.1. The lead, at xhigh as well, needed three to
+ * five minutes from a report to its next dispatch.
+ */
+export function effortNote(routes: string, leadEffort: string | undefined): string {
+  const slow = routes.split(' · ').flatMap(part => {
+    const [role, route] = part.trim().split(' ')
+    const effort = route === undefined ? undefined : /:([a-z]+)$/.exec(route)?.[1]
+    return role !== undefined && effort !== undefined && HIGH_EFFORT.has(effort) ? [`${role} at ${effort}`] : []
+  })
+  if (leadEffort !== undefined && HIGH_EFFORT.has(leadEffort)) slow.push(`the lead at ${leadEffort}`)
+  if (slow.length === 0) return ''
+  return `\nEffort: ${slow.join(', ')}. At that level every step waits on the model's reasoning, and a run is hundreds of steps (one measured tester: about 50 s a step at xhigh, another at medium about 13 s). Unless the task needs it, medium or high is enough: \`subagent.thinking\` in the Ceulen settings for a role, the effort picker for the lead.`
 }
 
 function sessionId(agent: unknown): string | undefined {
@@ -451,7 +512,6 @@ interface Work {
   readonly task: string
   readonly briefed: string
   readonly priority: Priority
-  readonly budget?: number
   readonly scope?: ScopeRule
   /** A new agent for it gets a copy of the project of its own. */
   readonly isolate?: boolean
@@ -462,6 +522,18 @@ interface Work {
 
 /** What a brief says in one line, for a notice or a tool result. */
 const taskTag = (task: string): string | undefined => parseBrief(task).task
+
+/** The agent of `role` that last worked on plan task `base` (T2), follow-ups included. */
+export function ownerOf(state: TeamState, base: string, role: string): TeamChild | undefined {
+  return [...state.children.values()].reverse().find(child => child.role === role && state.waves.some(wave => wave.entries.some(entry => entry.childId === child.id && (taskOf(state, entry)?.split(' ').some(name => baseTask(name) === base) ?? false))))
+}
+
+/** The next free follow-up id on a task: `T2.f1`, then `T2.f2`. */
+export function nextFollowUp(state: TeamState, base: string): string {
+  const used = state.waves.flatMap(wave => wave.entries.flatMap(entry => (taskOf(state, entry) ?? '').split(' '))).concat((state.board ?? []).map(todo => /^\s*(T\d+\.f\d+)\b/.exec(todo.content)?.[1] ?? ''))
+    .flatMap(name => (baseTask(name) === base && isFollowUp(name) ? [Number(/\.f(\d+)$/.exec(name)?.[1] ?? 0)] : []))
+  return `${base}.f${Math.max(0, ...used) + 1}`
+}
 
 export function installOrchestrator(ctx: PluginContext, options: OrchestratorOptions = {}): Orchestration {
   // Keyed by lead session id; `agent/disposed`, `off` and plugin disposal clear it.
@@ -508,9 +580,9 @@ export function installOrchestrator(ctx: PluginContext, options: OrchestratorOpt
   const limits = (): TeamLimits & { compactAt: number; copyLinks: readonly string[] } => {
     try {
       const settings = loadSettingsSync().subagent.team
-      return { stallMs: settings.stallMinutes * 60_000, deliverMs: settings.deliverSeconds * 1_000, compactAt: settings.compactAt, copyLinks: settings.copyLinks }
+      return { stallMs: settings.stallMinutes * 60_000, deliverMs: settings.deliverSeconds * 1_000, longCalls: settings.longCalls, compactAt: settings.compactAt, copyLinks: settings.copyLinks }
     } catch {
-      return { stallMs: 6 * 60_000, deliverMs: 120_000, compactAt: 0.5, copyLinks: ['node_modules'] }
+      return { stallMs: 6 * 60_000, deliverMs: 120_000, longCalls: 40, compactAt: 0.5, copyLinks: ['node_modules'] }
     }
   }
 
@@ -537,6 +609,7 @@ export function installOrchestrator(ctx: PluginContext, options: OrchestratorOpt
     ...(lead.approved === undefined ? {} : { approved: lead.approved }),
     ...(lead.approvedTasks === undefined ? {} : { approvedTasks: lead.approvedTasks }),
     ...(lead.approvedText === undefined ? {} : { approvedText: lead.approvedText }),
+    ...(lead.approvedPath === undefined ? {} : { approvedPath: lead.approvedPath }),
     contractDirs: [...lead.contractDirs],
     takenOver: [...lead.takenOver],
   })
@@ -663,11 +736,16 @@ export function installOrchestrator(ctx: PluginContext, options: OrchestratorOpt
     const started = waveTrees.get(id)
     waveTrees.delete(id)
     let findings: string[] = []
+    // The views a tester's look has just settled: the lead takes one look of its own before it reports.
+    let seen: string[] = []
     try {
       // A look by a tester or reviewer settles what was waiting; a worker's change after it waits again.
       lead.unseenUi ??= new Map()
       const unseen = lead.unseenUi
-      if (wave.some(child => child.role !== 'worker' && child.looked === true)) unseen.clear()
+      if (wave.some(child => child.role !== 'worker' && child.looked === true)) {
+        seen = [...unseen.values()].flat()
+        unseen.clear()
+      }
       findings = [...reportFindings(wave, cwd, started?.root), ...checkFindings(wave), ...uiFindings(wave, unseen), ...verdictFindings(lead, wave)]
       for (const child of wave) {
         const ui = child.role === 'worker' ? uiFiles(child.changed) : []
@@ -677,7 +755,7 @@ export function installOrchestrator(ctx: PluginContext, options: OrchestratorOpt
       logLine('subagent', `scope check failed: ${errorMessage(error)}`)
     }
     try {
-      notify(lead, checkpointText(wave, findings, copies), `checkpoint: ${wave.length} settled`, wake)
+      notify(lead, checkpointText(wave, findings, copies, [...new Set(seen)].slice(0, 6)), `checkpoint: ${wave.length} settled`, wake)
       logLine('subagent', `orchestrator checkpoint ${count}: ${wave.map(child => `${child.role} ${child.state}`).join(', ')}${findings.length === 0 ? '' : ` · ${findings.length} finding(s)`}`)
     } catch (error) {
       logLine('subagent', `orchestrator checkpoint failed: ${errorMessage(error)}`)
@@ -811,6 +889,26 @@ export function installOrchestrator(ctx: PluginContext, options: OrchestratorOpt
     logLine('subagent', `orchestrator merged the copy of ${name}: ${outcome.merged.length} file(s) in, ${outcome.conflicts.length} conflict(s)${outcome.failed === undefined ? '' : ` · failed: ${outcome.failed}`}`)
   }
 
+  /**
+   * The board follows a dispatch by itself. A lead spent a step of its own on
+   * each of these updates (18 in one session, 2026-12-08, about six minutes),
+   * and a follow-up had no row until the lead wrote one.
+   */
+  const markStarted = (work: Work): void => {
+    const lead = leads.get(work.leadId)
+    const state = team.get(work.leadId)
+    if (lead === undefined || state === undefined) return
+    const todos = boardStarted(state.board, briefTasks(work.task), work.label)
+    if (todos === undefined) return
+    // The ledger first: the `delegate` calls of one step run side by side, and the next one builds on this board.
+    team.board(work.leadId, { todos })
+    try {
+      lead.agent.session.append?.('todo/write', { todos })
+    } catch (error) {
+      logLine('subagent', `orchestrator board not updated: ${errorMessage(error)}`)
+    }
+  }
+
   /** Give an idle agent of the team its next task. Announced in the ledger first, taken back if delivery fails. */
   const deliver = async (work: Work): Promise<{ compacted: boolean }> => {
     const lead = leads.get(work.leadId)
@@ -843,13 +941,14 @@ export function installOrchestrator(ctx: PluginContext, options: OrchestratorOpt
     ].join('\n')
     const now = Date.now()
     const messageId = randomUUID()
-    team.assign(work.leadId, child.id, work.label, work.task, now, { ...(work.budget === undefined ? {} : { budget: work.budget }) })
+    team.assign(work.leadId, child.id, work.label, work.task, now)
     // On record before it is handed over: an idle agent takes it into a step before the send call returns.
     team.sent(work.leadId, { id: messageId, childId: child.id, ...(tag === undefined ? {} : { task: tag }), kind: 'task', text: work.label, at: now })
     if (compact) compacting.add(child.id)
     try {
       await send(lead.agent, child.id, text)
       briefs.set(child.id, work.briefed)
+      markStarted(work)
       logLine('subagent', `orchestrator gave ${agentName(child)} its next task${tag === undefined ? '' : ` ${tag}`}${compact ? ` (context ${Math.round((full ?? 0) * 100)}%: compacting first)` : ''}`)
       return { compacted: compact }
     } catch (error) {
@@ -884,10 +983,11 @@ export function installOrchestrator(ctx: PluginContext, options: OrchestratorOpt
         const childId = await work.start(work.role, work.name, briefed, copy?.cwd)
         const ended = endedEarly.get(childId)
         endedEarly.delete(childId)
-        team.dispatch(work.leadId, childId, work.role, work.label, work.task, Date.now(), ended, { name: work.name, ...(work.budget === undefined ? {} : { budget: work.budget }), ...(copy === undefined ? {} : { copy }) })
+        team.dispatch(work.leadId, childId, work.role, work.label, work.task, Date.now(), ended, { name: work.name, ...(copy === undefined ? {} : { copy }) })
         work.childId = childId
         briefs.set(childId, briefed)
         starting.delete(work)
+        markStarted(work)
         if (ended !== undefined) checkpoint(work.leadId)
         return childId
       } catch (error) {
@@ -1085,23 +1185,31 @@ export function installOrchestrator(ctx: PluginContext, options: OrchestratorOpt
     const adviser = planAdviser()
     if (adviser === undefined) return undefined
     const { plan, text, shown } = loaded
+    // A plan in another file is a new plan. The count of the one before stayed
+    // at "only reports" (2026-12-08), so the first reading of the next two plans
+    // put four and two open points on the user's card, which a lead settles by
+    // itself on a first plan.
+    if (lead.advice.path !== lead.planPath) lead.advice = { rounds: 0, notes: [], ...(lead.planPath === undefined ? {} : { path: lead.planPath }) }
     const last = lead.advice
+    const path = last.path === undefined ? {} : { path: last.path }
     // The same text again: the lead chose not to revise, so the user decides.
     if (last.hash === plan.hash) return last
     const round = last.rounds + 1
+    // Only a change of the approved plan is read against it.
+    const changes = lead.approvedText !== undefined && lead.approvedPath === lead.planPath
     let result: Awaited<ReturnType<typeof adviser>>
     try {
       result = await adviser({
         agent: lead.agent,
         plan: text,
-        ...(lead.approvedText === undefined ? {} : { approved: lead.approvedText }),
+        ...(changes ? { approved: lead.approvedText! } : {}),
         ...(last.notes.length === 0 ? {} : { earlier: last.notes }),
         ...(exec.signal === undefined ? {} : { signal: exec.signal }),
       })
     } catch (error) {
       if (exec.signal?.aborted === true) throw error
       // A reviewer that is down must not keep the plan from the user.
-      lead.advice = { rounds: round, hash: plan.hash, notes: [], failed: errorMessage(error) }
+      lead.advice = { rounds: round, hash: plan.hash, notes: [], failed: errorMessage(error), ...path }
       logLine('subagent', `orchestrator plan advisor round ${round}: unavailable (${errorMessage(error)})`)
       return lead.advice
     }
@@ -1109,7 +1217,8 @@ export function installOrchestrator(ctx: PluginContext, options: OrchestratorOpt
     // An idea beyond the request is the user's to take up: it rides on the card and is never a reason to send the lead back.
     const open = result.notes.filter(note => !note.startsWith('[optional]'))
     const optional = result.notes.filter(note => note.startsWith('[optional]'))
-    lead.advice = { rounds: round, hash: plan.hash, notes: open, ...(optional.length === 0 ? {} : { optional }), raised: last.notes.length, reviewer: result.reviewer }
+    lead.advice = { rounds: round, hash: plan.hash, notes: open, ...(optional.length === 0 ? {} : { optional }), raised: last.notes.length, reviewer: result.reviewer, ...path }
+    team.advised(sessionId(lead.agent) ?? '', Date.now())
     logLine('subagent', `orchestrator plan advisor round ${round}: ${open.length === 0 ? 'no open points' : points(open.length)}${optional.length === 0 ? '' : `, ${optional.length} optional`} (${shown})`)
     // The card is not kept anywhere: without these lines nobody can tell later what the user was shown.
     for (const note of result.notes) logLine('subagent', `orchestrator plan advisor point: ${note.replace(/\s+/g, ' ').slice(0, 400)}`)
@@ -1131,13 +1240,22 @@ export function installOrchestrator(ctx: PluginContext, options: OrchestratorOpt
       logLine('subagent', `orchestrator plan refused: ${waiting.map(row => row.id).join(' ')} wait in a later wave with no stated need (${shown})`)
       return Promise.reject(new Error(`The plan at ${shown} is not ready to show the user: ${waitsText(waiting)}\nThen do this step again.`))
     }
+    // One view over several workers: sent back once. The same split again is the lead's answer.
+    const split = splitViews(plan.rows, cwd)
+    const splitKey = split.map(view => `${view.dir}:${view.tasks.join(',')}`).join(' ')
+    if (split.length > 0 && lead.splitTold !== splitKey) {
+      lead.splitTold = splitKey
+      logLine('subagent', `orchestrator plan sent back: ${split.map(view => view.tasks.join('+')).join(' ')} split one view (${shown})`)
+      return Promise.reject(new Error(`The plan at ${shown} is not ready to show the user: ${splitText(split)}\nThen do this step again.`))
+    }
     const questions = ctx.get('userQuestions', false) as {
       ask?(request: unknown): Promise<{ answers?: { id?: string; selected?: string[]; custom?: string }[] }>
     } | undefined
     if (typeof questions?.ask !== 'function') {
       return Promise.reject(new Error(`The plan at ${shown} is not approved, and this session has no review card. Present the plan in your reply and end the turn: the user approves it with /orchestrator approve.`))
     }
-    const before = lead.approvedTasks
+    // A plan in another file is a new plan: its card does not say "Plan change".
+    const before = lead.approvedPath === undefined || lead.approvedPath === lead.planPath ? lead.approvedTasks : undefined
     const changed = before !== undefined
     const added = plan.tasks.filter(name => before?.includes(name) !== true)
     const dropped = (before ?? []).filter(name => !plan.tasks.includes(name))
@@ -1181,7 +1299,9 @@ export function installOrchestrator(ctx: PluginContext, options: OrchestratorOpt
         lead.approved = plan.hash
         lead.approvedTasks = plan.tasks
         lead.approvedText = text
-        lead.advice = { rounds: MAX_ADVISOR_ROUNDS - 1, notes: [] }
+        if (lead.planPath === undefined) delete lead.approvedPath
+        else lead.approvedPath = lead.planPath
+        lead.advice = { rounds: MAX_ADVISOR_ROUNDS - 1, notes: [], ...(lead.planPath === undefined ? {} : { path: lead.planPath }) }
         logLine('subagent', `orchestrator plan approved: ${shown} (${plan.tasks.join(' ')})${shape === undefined ? '' : ` · ${shapeLine(shape)}`}`)
         return
       }
@@ -1241,7 +1361,7 @@ export function installOrchestrator(ctx: PluginContext, options: OrchestratorOpt
     text: (context = {}) => leadOf(context.scope) === undefined ? '' : prompt(),
   })) throw new Error('Orchestrator requires the system prompt service')
 
-  // An agent that went quiet says nothing by itself: the lead hears of it once per run.
+  // An agent that went quiet says nothing by itself, and neither does one that keeps going: the lead hears of each once per run.
   const watch = setInterval(() => {
     const now = Date.now()
     for (const [id, lead] of leads) {
@@ -1249,6 +1369,18 @@ export function installOrchestrator(ctx: PluginContext, options: OrchestratorOpt
       if (state === undefined) continue
       for (const problem of teamProblems(state, now, limits())) {
         const child = state.children.get(problem.childId)
+        // No task has a call budget, so nothing is said to the agent. A scout, reviewer or tester
+        // that has taken many calls is the lead's to judge: it knows what the task needs.
+        if (problem.kind === 'long' && child !== undefined && child.longTold !== true) {
+          team.told(child.id, 'long')
+          logLine('subagent', `orchestrator long run: ${problem.text}`)
+          try {
+            notify(lead, `Team notice: ${problem.text}. Nothing was said to it and nothing was stopped: a task has no call budget. Look at \`team_board\`. If the work is on its way to its Acceptance, leave it; if it has drifted from the brief, say so in one \`send_message\`; stop it (\`team_board\`, \`interrupt: "${agentName(child)}"\`) only when its result no longer matters.`, `long run: ${agentName(child)}`, true)
+          } catch (error) {
+            logLine('subagent', `orchestrator long-run notice failed: ${errorMessage(error)}`)
+          }
+          continue
+        }
         if (problem.kind !== 'stalled' || child === undefined || child.stallTold === true) continue
         team.told(child.id, 'stall')
         logLine('subagent', `orchestrator stall: ${problem.text}`)
@@ -1437,18 +1569,8 @@ export function installOrchestrator(ctx: PluginContext, options: OrchestratorOpt
     }
     if (type === 'tool/call' || type === 'tool/ptc-dispatch') {
       // On the ptc preset the tools run inside `run_code` programs: each call a program makes counts, the program itself does not.
-      const child = team.activity(id, now, { toolCall: type === 'tool/ptc-dispatch' ? data.isError !== true : data.name !== 'run_code' })
+      team.activity(id, now, { toolCall: type === 'tool/ptc-dispatch' ? data.isError !== true : data.name !== 'run_code' })
       team.acted(id)
-      // Past its budget: the agent is told once, and the board shows it.
-      const lead = leads.get(owner.leadId)
-      if (child !== undefined && lead !== undefined && child.budget !== undefined && child.calls > child.budget && child.budgetTold !== true && options.resume !== undefined) {
-        team.told(id, 'budget')
-        const text = `${teamHeader(child.brief.task, 'budget', 'harness')}\nYou have made ${child.calls} tool calls on this task; its budget was ${child.budget}. Finish the step you are on, then send your handoff report: what is done, what is left, and what the next step would be. Do not start anything new.`
-        logLine('subagent', `orchestrator budget: ${agentName(child)} at ${child.calls} of ${child.budget} tool calls`)
-        void Promise.resolve()
-          .then(() => options.resume!(lead.agent, id, text))
-          .catch((error: unknown) => logLine('subagent', `orchestrator budget notice failed: ${errorMessage(error)}`))
-      }
     } else team.activity(id, now)
     if (called !== 'send_message') return
     const message = toolInput(data.arguments)?.message
@@ -1581,6 +1703,34 @@ export function installOrchestrator(ctx: PluginContext, options: OrchestratorOpt
         logLine('subagent', `orchestrator plan name refused: ${relative(cwd, plan)}`)
         return { kind: 'deny', reason: `Orchestrator mode: a plan file's name starts with the day it was written, so the user can tell later when a plan is from. Nothing was written. Write this plan to ${dated} instead, with the same content.` }
       }
+      // A new plan file that writes the approved plan's files again, with that
+      // plan's team still here. A lead did this for "remove two lines of text,
+      // make the two buttons Keep and Delete, centre the bin" (2026-12-08):
+      // four tasks, a contract, two advisor rounds, two cards, a reviewer and a
+      // tester, over 50 minutes for some twenty lines. Sent back once with the
+      // two ways to go; written again, it is a new plan.
+      if (plan !== undefined && plan !== lead.planPath && !existsSync(plan) && lead.approved !== undefined && lead.approvedText !== undefined) {
+        const state = team.get(id)
+        const again = typeof input.content === 'string' && state !== undefined && state.children.size > 0 ? reworks(readPlan(input.content).rows, readPlan(lead.approvedText).rows, cwd) : []
+        const key = `new plan\n${plan}`
+        if (again.length > 0 && state !== undefined && !lead.refused.delete(key)) {
+          lead.refused.add(key)
+          const approvedShown = relative(cwd, lead.approvedPath ?? lead.planPath ?? '') || 'the approved plan'
+          const first = again[0]!
+          const owner = ownerOf(state, first.task, 'worker')
+          logLine('subagent', `orchestrator new plan held once: ${relative(cwd, plan)} rewrites ${again.map(item => item.task).join(' ')} of ${approvedShown}`)
+          return {
+            kind: 'deny',
+            reason: [
+              `The user approved the plan at ${approvedShown}, and the team that built it is still here. This new plan writes files of its tasks again:`,
+              ...again.map(item => `- ${item.task}${ownerOf(state, item.task, 'worker') === undefined ? '' : ` (built by ${agentName(ownerOf(state, item.task, 'worker')!)})`}: ${item.files.slice(0, 6).join(', ')}`),
+              'A new plan file starts a new run: an advisor reading, a review card, a contract, new briefs. Nothing was written. Which is this?',
+              `- The user asks to change what that team built (wording, layout, a control, a fix, how the page behaves): no plan. Their request is the approval. Brief a follow-up with \`delegate\` to the agent that built it (\`Plan: ${nextFollowUp(state, first.task)}\`${owner === undefined ? '' : `, \`agent: "${agentName(owner)}"\``}), one per agent whose part changes; when it changes what the user sees, one tester follow-up looks at it afterwards. Then report.`,
+              '- New work that only passes through those files (another feature, new files, a new requirement): write this plan file again. It is written, and the plan goes through review as usual.',
+            ].join('\n'),
+          }
+        }
+      }
       // The plan the user approved is about to change. Leads did this for a
       // one-line request (2026-12-01, twice): a plan edit, an advisor pass and a
       // card, about a minute before anybody heard of it. A follow-up needs none
@@ -1669,7 +1819,7 @@ export function installOrchestrator(ctx: PluginContext, options: OrchestratorOpt
   // The board for the lead: one call instead of `list_agents` plus its own memory of who did what.
   registerToolSafe(ctx, ceulenTool({
     name: 'team_board',
-    description: 'Orchestrator mode: the team board as a table. Agents (name, role, state, task, context use, queued briefs), every run and what became of it, the queue in delivery order, and problems (a stalled agent, an undelivered message, a spent budget). Pass `interrupt` to stop an agent\'s running task (its context is kept; briefs queued for it are dropped), or `cancel` to take a queued brief back.',
+    description: 'Orchestrator mode: the team board as a table. Agents (name, role, state, task, context use, queued briefs), every run and what became of it, the queue in delivery order, and problems (a stalled agent, an undelivered message, a run that has taken many calls). Pass `interrupt` to stop an agent\'s running task (its context is kept; briefs queued for it are dropped), or `cancel` to take a queued brief back.',
     parameters: objectSchema({
       interrupt: { type: 'string', description: 'Team name of a running agent to stop.' },
       cancel: { type: 'string', description: 'Id of a queued brief to remove (q1, q2, …).' },
@@ -1744,7 +1894,9 @@ export function installOrchestrator(ctx: PluginContext, options: OrchestratorOpt
           current.approved = plan.hash
           current.approvedTasks = plan.tasks
           current.approvedText = text
-          current.advice = { rounds: MAX_ADVISOR_ROUNDS - 1, notes: [] }
+          if (current.planPath === undefined) delete current.approvedPath
+          else current.approvedPath = current.planPath
+          current.advice = { rounds: MAX_ADVISOR_ROUNDS - 1, notes: [], ...(current.planPath === undefined ? {} : { path: current.planPath }) }
           syncPlan(current, id, cwd)
           logLine('subagent', `orchestrator plan approved by command: ${shown}`)
           return { kind: 'success', text: `Plan approved: ${plan.title} (${shown}; ${plan.tasks.join(' ')}). Tell the lead to go on.` }
@@ -1792,9 +1944,12 @@ export function installOrchestrator(ctx: PluginContext, options: OrchestratorOpt
           if (saved.lead.approved !== undefined) lead.approved = saved.lead.approved
           if (saved.lead.approvedTasks !== undefined) lead.approvedTasks = saved.lead.approvedTasks
           if (saved.lead.approvedText !== undefined) lead.approvedText = saved.lead.approvedText
+          // A board saved before the approved file was recorded: the plan file it names is the one that was approved.
+          const approvedPath = saved.lead.approvedPath ?? (saved.lead.approved === undefined ? undefined : saved.lead.planPath)
+          if (approvedPath !== undefined) lead.approvedPath = approvedPath
           for (const dir of saved.lead.contractDirs ?? []) lead.contractDirs.add(dir)
           for (const path of saved.lead.takenOver ?? []) lead.takenOver.add(path)
-          if (lead.approved !== undefined) lead.advice = { rounds: MAX_ADVISOR_ROUNDS - 1, notes: [] }
+          if (lead.approved !== undefined) lead.advice = { rounds: MAX_ADVISOR_ROUNDS - 1, notes: [], ...(approvedPath === undefined ? {} : { path: approvedPath }) }
           const agents = [...back.state.children.values()]
           const parts = [
             `${agents.length} ${agents.length === 1 ? 'agent' : 'agents'} (${agents.map(agentName).join(', ') || 'none'})`,
@@ -1832,7 +1987,8 @@ export function installOrchestrator(ctx: PluginContext, options: OrchestratorOpt
         }
       }
       const tuned = route === undefined || TUNED_LEADS.some(model => route.includes(model)) ? '' : `\nLead route is ${route}; this mode is tuned for ${TUNED_LEADS.join(' and ')} (/model to switch).`
-      return { kind: 'success', text: `Orchestrator on for this live session: the lead plans, briefs and reviews; children execute.${target !== '' && action !== 'on' ? ' Task queued for the lead to plan and delegate.' : ' Send your task in chat, or use /orchestrator <task>.'}${tuned}${restored}\nMonitor /dashboard (Tasks/Workflow); Esc returns to chat. /orchestrator status shows the team; /orchestrator off exits the mode.` }
+      const effort = effortNote(routeLine(), team.get(id)?.effort)
+      return { kind: 'success', text: `Orchestrator on for this live session: the lead plans, briefs and reviews; children execute.${target !== '' && action !== 'on' ? ' Task queued for the lead to plan and delegate.' : ' Send your task in chat, or use /orchestrator <task>.'}${tuned}${effort}${restored}\nMonitor /dashboard (Tasks/Workflow); Esc returns to chat. /orchestrator status shows the team; /orchestrator off exits the mode.` }
     },
   })
 
@@ -1853,6 +2009,7 @@ export function installOrchestrator(ctx: PluginContext, options: OrchestratorOpt
       const rules = [
         HANDOFF_RULES,
         ...(role === 'reviewer' ? [REVIEW_RULES] : []),
+        NO_BUDGET_RULE,
         ...(role === 'worker' && UI_SCOPE.test(SCOPE_LINE.exec(task)?.[1] ?? '') ? [UI_RULES] : []),
         ...(role === 'tester' && (lead.unseenUi?.size ?? 0) > 0 ? [lookRules(lead.unseenUi!)] : []),
         ...(criteria.length > 0 ? [acceptRules(criteria)] : []),
@@ -1904,7 +2061,7 @@ export function installOrchestrator(ctx: PluginContext, options: OrchestratorOpt
       let routed = ''
       if (target === undefined && tasks.length === 1 && isFollowUp(tasks[0]!)) {
         const base = baseTask(tasks[0]!)
-        const owner = [...state.children.values()].reverse().find(child => child.role === call.role && state.waves.some(wave => wave.entries.some(entry => entry.childId === child.id && (taskOf(state, entry)?.split(' ').some(name => baseTask(name) === base) ?? false))))
+        const owner = ownerOf(state, base, call.role)
         if (owner !== undefined) {
           target = owner
           routed = ` It went to ${agentName(owner)}, which did ${base} and holds its context.`
@@ -1926,7 +2083,7 @@ export function installOrchestrator(ctx: PluginContext, options: OrchestratorOpt
         ...(target === undefined && call.isolate === true ? { isolate: true } : {}),
         named: target === undefined && call.name !== undefined,
         name: target === undefined ? nameFor(state, role, call.name) : agentName(target),
-        ...(target === undefined ? {} : { childId: target.id }), ...(call.budget === undefined ? {} : { budget: call.budget }), ...(scope === undefined ? {} : { scope }),
+        ...(target === undefined ? {} : { childId: target.id }), ...(scope === undefined ? {} : { scope }),
       }
       const tag = tasks.join(' ')
       if (target !== undefined) {

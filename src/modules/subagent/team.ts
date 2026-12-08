@@ -158,11 +158,10 @@ export interface TeamChild {
   contextWindow?: number
   /** When its session last showed an event. */
   activeAt?: number
-  /** Tool calls in the run it is on, and the cap its brief set. */
+  /** Tool calls in the run it is on. */
   calls: number
-  budget?: number
-  /** It was told that it is past that cap. */
-  budgetTold?: boolean
+  /** The lead was told that this run has taken many calls. Nothing is said to the agent: no task has a call budget. */
+  longTold?: boolean
   /** The lead was told that it has gone quiet, for the run it is on. */
   stallTold?: boolean
   /** Times its history was compacted before a new task. */
@@ -190,6 +189,9 @@ export interface TeamState {
   plan?: TeamPlan
   /** How many plan files the lead has written so far: a new path is a new plan. */
   planRound: number
+  /** When the lead's latest turn began, and when the advisor last read its plan at the plan gate. */
+  turnAt?: number
+  advisedAt?: number
   board?: readonly TodoItem[]
   /** The contract file, relative to the lead's working directory. */
   contract?: string
@@ -360,6 +362,14 @@ export const hasParked = (state: TeamState, childId: string): boolean => pausedE
 
 /** `running`, or the stop reason of the child's latest activation. */
 export const childState = (state: TeamState, childId: string): string => lastEntry(state, childId)?.state ?? 'running'
+
+/**
+ * The advisor read this lead's plan at the plan gate during the lead's latest
+ * turn. What it had to say went to the lead or onto the user's card then; a
+ * second reading of the same turn at its end raised a point again that the
+ * user had just approved the plan with (2026-12-08).
+ */
+export const advisedThisTurn = (state: TeamState): boolean => state.advisedAt !== undefined && state.turnAt !== undefined && state.advisedAt >= state.turnAt
 
 export const runningEntries = (state: TeamState): TeamEntry[] => state.waves.flatMap(wave => wave.entries.filter(entry => entry.state === 'running'))
 
@@ -618,13 +628,13 @@ export class TeamStore {
   }
 
   /** A new child joins the open wave. `ended` is set when it stopped before its id came back. */
-  dispatch(leadId: string, childId: string, role: string, label: string, task: string, now: number, ended?: string, extra: { name?: string; budget?: number; copy?: TeamCopy } = {}): void {
+  dispatch(leadId: string, childId: string, role: string, label: string, task: string, now: number, ended?: string, extra: { name?: string; copy?: TeamCopy } = {}): void {
     const state = this.leads.get(leadId)
     if (state === undefined) return
     const scopeRule = parseScope(task)
     state.children.set(childId, {
       id: childId, role, label, brief: parseBrief(task), tasks: 1, corrections: 0, calls: 0, compactions: 0, activeAt: now,
-      ...(extra.name === undefined ? {} : { name: extra.name }), ...(extra.budget === undefined ? {} : { budget: extra.budget }),
+      ...(extra.name === undefined ? {} : { name: extra.name }),
       ...(scopeRule === undefined ? {} : { scopeRule }), ...(extra.copy === undefined ? {} : { copy: extra.copy }),
     })
     this.owners.set(childId, state)
@@ -637,7 +647,7 @@ export class TeamStore {
    * An agent of the team gets its next task: a new run, with its own brief.
    * Call it before the brief is delivered, and `retract` if delivery fails.
    */
-  assign(leadId: string, childId: string, label: string, task: string, now: number, extra: { budget?: number } = {}): boolean {
+  assign(leadId: string, childId: string, label: string, task: string, now: number): boolean {
     const state = this.leads.get(leadId)
     const child = state?.children.get(childId)
     if (state === undefined || child === undefined) return false
@@ -656,8 +666,7 @@ export class TeamStore {
     child.scopeRule = parseScope(task)
     child.tasks += 1
     child.calls = 0
-    child.budget = extra.budget
-    child.budgetTold = false
+    child.longTold = false
     child.stallTold = false
     child.activeAt = now
     child.status = undefined
@@ -717,7 +726,7 @@ export class TeamStore {
       delete child.looked
       delete child.acceptance
       child.calls = 0
-      child.budgetTold = false
+      child.longTold = false
       child.stallTold = false
       child.activeAt = now
     }
@@ -847,6 +856,7 @@ export class TeamStore {
     const state = this.leads.get(leadId)
     if (state === undefined || state.busy === busy) return
     state.busy = busy
+    if (busy) state.turnAt = Date.now()
     if (busy && state.review === 'queued') state.review = 'seen'
     else if (!busy && state.review === 'seen') {
       // The turn that had the checkpoint is over: what it left alone was not decided.
@@ -1008,12 +1018,18 @@ export class TeamStore {
     if (changed) this.emit()
   }
 
-  /** Mark something told once (a stall, a spent budget) so it is not told again. */
-  told(childId: string, what: 'stall' | 'budget'): void {
+  /** The advisor read the lead's plan at the plan gate. */
+  advised(leadId: string, now: number): void {
+    const state = this.leads.get(leadId)
+    if (state !== undefined) state.advisedAt = now
+  }
+
+  /** Mark something told once (a stall, a long run) so it is not told again. */
+  told(childId: string, what: 'stall' | 'long'): void {
     const child = this.owners.get(childId)?.children.get(childId)
     if (child === undefined) return
     if (what === 'stall') child.stallTold = true
-    else child.budgetTold = true
+    else child.longTold = true
     this.emit()
   }
 
@@ -1041,10 +1057,12 @@ export interface TeamLimits {
   readonly stallMs: number
   /** An accepted message not delivered after this long is a problem. */
   readonly deliverMs: number
+  /** A scout, reviewer or tester run past this many tool calls is shown, and the lead hears of it once; 0 or absent turns that off. */
+  readonly longCalls?: number
 }
 
 export interface TeamProblem {
-  readonly kind: 'stalled' | 'undelivered' | 'budget' | 'conflict'
+  readonly kind: 'stalled' | 'undelivered' | 'long' | 'conflict'
   readonly childId: string
   readonly text: string
 }
@@ -1059,7 +1077,9 @@ export function teamProblems(state: TeamState, now: number, limits: TeamLimits):
     const quiet = now - (child.activeAt ?? entry.startedAt)
     const task = taskOf(state, entry)
     if (limits.stallMs > 0 && quiet >= limits.stallMs) problems.push({ kind: 'stalled', childId: child.id, text: `${agentName(child)} has shown no activity for ${minutes(quiet)}${task === undefined ? '' : ` on ${task}`}` })
-    if (child.budget !== undefined && child.calls > child.budget) problems.push({ kind: 'budget', childId: child.id, text: `${agentName(child)} is past its budget${task === undefined ? '' : ` on ${task}`}: ${child.calls} of ${child.budget} tool calls` })
+    // A worker is left to work until its task is done; the other roles run on routes that are slower and paid by the step.
+    const long = limits.longCalls ?? 0
+    if (long > 0 && child.role !== 'worker' && child.calls > long) problems.push({ kind: 'long', childId: child.id, text: `${agentName(child)} has made ${child.calls} tool calls${task === undefined ? '' : ` on ${task}`} and is still working` })
   }
   for (const child of state.children.values()) {
     const open = child.copy?.conflicts ?? []

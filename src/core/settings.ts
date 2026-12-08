@@ -146,6 +146,8 @@ export interface CeulenSettings {
       stallMinutes: number
       /** A message an agent's inbox accepted and no step picked up after this many seconds shows as a problem; 0 turns that off. */
       deliverSeconds: number
+      /** A scout, reviewer or tester run past this many tool calls is reported to the lead once (the agent is told nothing); 0 turns that off. */
+      longCalls: number
       /** Ignored paths linked into an agent's own copy of the project (`isolate`), relative to the repository top. */
       copyLinks: string[]
     }
@@ -252,7 +254,7 @@ export function defaultSettings(): CeulenSettings {
     rtk: { enabled: true },
     steering: { models: ['deepseek-v4.1-flash', 'deepseek-flash'], bashLookups: 'redirect', cold: [], coldModels: [] },
     // ponytail: `*` = inherit the parent route, so a fresh install assumes no provider.
-    subagent: { roles: { fast: ['*'], coder: ['*'], smart: ['*'] }, models: {}, thinking: {}, presets: {}, team: { compactAt: 0.5, stallMinutes: 6, deliverSeconds: 120, copyLinks: ['node_modules'] }, nudge: { models: ['deepseek-v4.1-flash', 'deepseek-flash'], discoveryAfter: 10, reviewAfterFiles: 3, reconMinContext: 60_000 } },
+    subagent: { roles: { fast: ['*'], coder: ['*'], smart: ['*'] }, models: {}, thinking: {}, presets: {}, team: { compactAt: 0.5, stallMinutes: 6, deliverSeconds: 120, longCalls: 40, copyLinks: ['node_modules'] }, nudge: { models: ['deepseek-v4.1-flash', 'deepseek-flash'], discoveryAfter: 10, reviewAfterFiles: 3, reconMinContext: 60_000 } },
     // Both phases inherit the client's model until a route is configured.
     plan: { model: '', implement: '', fallbacks: [], implementFallbacks: [] },
     usage: { enabled: true, showStatus: true, intervalMinutes: 5, providers: [] },
@@ -471,6 +473,7 @@ export function normalizeSettings(raw: unknown, env = true): CeulenSettings {
         compactAt: typeof teamRaw.compactAt === 'number' && teamRaw.compactAt >= 0 && teamRaw.compactAt < 1 ? teamRaw.compactAt : base.subagent.team.compactAt,
         stallMinutes: num(teamRaw.stallMinutes, base.subagent.team.stallMinutes, 0, 240),
         deliverSeconds: num(teamRaw.deliverSeconds, base.subagent.team.deliverSeconds, 0, 3600),
+        longCalls: num(teamRaw.longCalls, base.subagent.team.longCalls, 0, 10_000),
         // A link is a name inside the project: nothing absolute, nothing that climbs out.
         copyLinks: Array.isArray(teamRaw.copyLinks) ? strArray(teamRaw.copyLinks).filter(name => !name.startsWith('/') && !name.split(/[\\/]/).includes('..')) : base.subagent.team.copyLinks,
       },

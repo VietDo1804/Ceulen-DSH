@@ -65,10 +65,22 @@ function fieldBlock(pattern: RegExp, text: string, nextLabel: RegExp): string | 
   return lines.join('\n')
 }
 
+/** `dir/{a.tsx,b.css}`: a list of names in braces, inside one path. */
+const BRACES = /([\w@.\-/*+[\]~()]*)\{([^{}\s,]+(?:,[ \t]?[^{}\s,]+)+)\}([\w@.\-/*+[\]~()]*)/g
+
+/**
+ * Brace lists written out: `app/demo/{page.tsx,Demo.tsx}` names two files. Read
+ * token by token it gave `app/demo/{page.tsx` and `Demo.tsx}`, which match
+ * nothing, so a scope written that way covered no file at all.
+ */
+export const expandBraces = (text: string): string =>
+  text.replace(BRACES, (_all, head: string, names: string, tail: string) => names.split(/,[ \t]?/).map(name => `${head}${name}${tail}`).join(', '))
+
 /** The write scope a brief names; undefined when it names no path and is not read-only. */
 export function parseScope(task: string): ScopeRule | undefined {
-  const block = fieldBlock(SCOPE, task, BRIEF_LABEL)
-  if (block === undefined) return undefined
+  const field = fieldBlock(SCOPE, task, BRIEF_LABEL)
+  if (field === undefined) return undefined
+  const block = expandBraces(field)
   const allow: string[] = []
   const deny: string[] = []
   // An exclusion word turns the rest of its clause into the deny list.
@@ -199,6 +211,8 @@ function globToRegex(glob: string): RegExp {
 function matches(path: string, pattern: string): boolean {
   const bare = pattern.replace(/\/+$/, '')
   if (bare.includes('*')) {
+    // `src/**` names the directory as well as what is under it.
+    if (bare.endsWith('/**') && path === bare.slice(0, -3)) return true
     // `*.md` names files anywhere; `src/*.ts` names them where it says.
     return globToRegex(bare).test(path) || (!bare.includes('/') && globToRegex(bare).test(path.split('/').at(-1) ?? ''))
   }

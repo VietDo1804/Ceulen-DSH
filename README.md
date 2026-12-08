@@ -297,6 +297,13 @@ How a run goes:
    plan. A worker task in a later wave has to name the product it waits for
    (`T1: generated client`); a plan that leaves that out goes back to the lead
    before you see it.
+
+   One view is one task. The markup, styles and behaviour of a page, screen
+   or component go to one worker, which builds them together on the running
+   page and looks at what it made. A plan that gives the stylesheet of a view
+   to one worker and its markup to another goes back to the lead once: the
+   worker with only the styles would check them against a fixture and never
+   see the page. Views, layers and subsystems are what runs side by side.
 3. **The advisor reads it.** When an advisor route is set, a second model
    checks the plan against what you asked. Its points go back to the lead
    once; the lead fixes the plan or answers them. The advisor may not add
@@ -329,9 +336,29 @@ How a run goes:
 8. **Report.** It opens with where the result stands (live where you expect
    it, or what is left), then any acceptance check that failed or was not
    run, then what was built and how it was checked, and lists under "Your
-   call" the findings that go beyond the plan.
+   call" the findings that go beyond the plan. After a tester has looked at
+   a changed view, the lead takes one screenshot of it itself before it
+   reports and holds it against what you asked for: the tester knows its
+   brief, the lead read your request.
 
-Eight parts of this are enforced by the harness, not left to the prompt:
+**Changing what the team built.** When you ask for a change to a result the
+team delivered (wording, layout, a control, how the page behaves), in the
+middle of a run or after the report, there is no new plan. Your request is
+the approval. The lead briefs a follow-up (`Plan: T1.f1`) to the agent that
+built that part, a tester looks at the result when it changes what you see,
+and the lead reports. If the lead writes a new plan file that would write the
+approved plan's files again while that plan's team is still there, the
+harness holds the file once and points at the follow-up; written again, it is
+a new plan and goes through review. In one measured session a change of that
+size took over 50 minutes as a new plan and about 9 as a follow-up.
+
+**A reference you point at.** When you give a URL or an image as the model for
+a view ("like this page"), the lead names it in the brief of the worker that
+builds the view and of the tester that looks at it. The tester opens the
+reference in the same state and reports, per view, where the result falls
+short of it.
+
+These parts are enforced by the harness, not left to the prompt:
 
 - **Plan.** Nothing is built before you approve. The review starts when the
   lead mirrors the plan on its board (`todo_write`), before it has written a
@@ -354,13 +381,21 @@ Eight parts of this are enforced by the harness, not left to the prompt:
   second reading only reports: the card's question line says what the advisor
   found, open points are listed above the plan, and **Keep planning** with no
   note sends them back to the lead. A later change to
-  the plan is read once, against the plan you approved. If the advisor cannot
+  the plan is read once, against the plan you approved. A plan in another
+  file is a new plan: its first reading goes back to the lead again, and its
+  card reads **Plan review**, not **Plan change**. The advisor does not read
+  the same turn a second time when it ends. If the advisor cannot
   answer, the card says so and you still get the plan. Turn it off with
   `advisor.planReview` (Config panel → Advisor → Review plans); it works with
   the turn watcher off and follows `advisor.skipModels`.
 - **Brief.** `delegate` refuses a task without `Goal:`, `Scope:` and
   `Acceptance:` lines. It appends the handoff rules and the report every child
-  ends with (`STATUS`, `CHANGED`, `CHECKS`, `DEVIATIONS`, `BLOCKERS`).
+  ends with (`STATUS`, `CHANGED`, `CHECKS`, `DEVIATIONS`, `BLOCKERS`). A
+  `Scope:` may list names in braces (`app/demo/{page.tsx,demo.css}`).
+- **Board.** The harness marks a task's board row `in_progress` when the task
+  is dispatched and adds the row of a follow-up. The lead writes the board to
+  submit the plan and to record what it accepts, not to say that something
+  started.
 - **Checkpoint.** When every child of a wave has settled, the lead gets one
   notice with the roster and the review steps. After a wave of scouts the
   steps ask for a spot-check of the anchors the plan rests on and a follow-up
@@ -389,7 +424,11 @@ Eight parts of this are enforced by the harness, not left to the prompt:
 
 The mode is tuned for `gpt-6.2-astra` and `gpt-6.2-sol` as lead and says so on
 any other model; the rules are the same for every lead. It does not change the
-lead's model, permissions or approvals. While it is on, the footer shows
+lead's model, permissions or approvals. `/orchestrator on` names every role
+that runs at `xhigh` or `max` effort, and the lead when it does: at that level
+each step waits on the model's reasoning (one measured tester took about 50
+seconds a step at `xhigh`, another about 13 at `medium`), and `medium` or
+`high` is enough for most runs. While the mode is on, the footer shows
 `Orchestrator`. Restarting the session turns it off; `/orchestrator on` in the
 same session brings the team board back.
 
@@ -405,7 +444,6 @@ and keeps its context for the whole run.
 | `Plan: T3.f1` in a brief | a **follow-up** on plan task T3. It needs no plan edit and no plan card, and it goes to the agent that did T3 unless the lead names another |
 | `mode: "interrupt"` with `agent` | the agent's running task is parked for the new one. When the new one is reported, the harness puts the agent back on the parked task |
 | `priority: "high"` | a brief that has to wait goes to the front of the queue (`normal` and `low` follow) |
-| `budget: 40` | once the task has taken more than 40 tool calls, the agent is told to wrap up and report |
 | `isolate: true` | a new worker or tester works in **its own copy** of the project, so it can write files another agent is writing right now. Its changes are merged in when it hands off |
 | `send_message` starting with `[T3]` | an answer or a correction for the task the agent is on |
 | `team_board` | the board as a table: agents, runs, the queue and problems. `interrupt: "worker-1"` stops an agent; `cancel: "q2"` takes a queued brief back |
@@ -475,8 +513,16 @@ Rules the harness holds:
 - **Problems reach the lead.** An agent with no activity for
   `subagent.team.stallMinutes` is reported to the lead once per run. A
   message that an agent's inbox accepted and no step picked up within
-  `subagent.team.deliverSeconds`, and a task past its `budget`, show under
-  the Team panel's problems and on the board.
+  `subagent.team.deliverSeconds` shows under the Team panel's problems and
+  on the board.
+- **No task has a call budget.** A brief is bounded by its goal and its
+  `Acceptance` line, the done condition, and every agent works until that is
+  met. A count of calls says nothing about whether the work is done: with
+  budgets of 4 or 5 calls every scout reported `partial`, and workers were
+  sent back to finish. A scout, reviewer or tester that has made more than
+  `subagent.team.longCalls` tool calls is reported to the lead once; the
+  agent is told nothing, and the lead decides whether to leave it, redirect
+  it or interrupt it.
 - **The board is on disk.** The team, every report and decision, and your plan
   approval are saved under `$DSH_HOME/ceulen/team/`, one file per lead
   session, and removed after 14 days without a change. After a restart,
@@ -502,7 +548,8 @@ entry runs on the lead's preset. A fair default is `standard` for every role:
 | scout | `standard` or `ptc` | `ptc` suits a survey that reads many files and returns little. The gain is small when the scout would use `codemode` anyway |
 
 On `ptc` the model sees one tool, `run_code`, and calls the others from
-inside a program. A `budget` counts those inner calls, not the programs.
+inside a program. The call count on the board is of those inner calls, not
+of the programs.
 The reviewer and the scout stay read-only on `ptc`: the program runs in the
 session's sandbox.
 
@@ -548,7 +595,7 @@ the lead runs the team:
 - `QUEUE` lists the briefs that wait, in delivery order, with the reason
   (`agent busy`, `no free slot`, `behind worker-1`).
 - A line starting with `!` is a problem: a stalled agent, an undelivered
-  message, a spent budget.
+  message, a run that has taken many calls.
 - `AGENTS` has one row per agent: its name, what it is on or `idle`, how many
   tasks it has had, and how full its context is.
 - `NEXT` lists what the lead's board still has pending.
@@ -804,6 +851,7 @@ for itself.
 | `subagent.team.compactAt` | share of its context window (default `0.5`) at which an agent is compacted before its next task; `0` turns that off |
 | `subagent.team.stallMinutes` | minutes of silence (default `6`) after which a running agent is reported to the lead; `0` turns that off |
 | `subagent.team.deliverSeconds` | seconds (default `120`) after which an accepted, undelivered message shows as a problem; `0` turns that off |
+| `subagent.team.longCalls` | tool calls (default `40`) after which a running scout, reviewer or tester is reported to the lead once; the agent is told nothing. `0` turns that off |
 | `tui.autoPatch` | apply the bundle's [TUI patches](#tui-patches) when a TUI session starts and finds one missing (default `true`) |
 | `subagent.team.copyLinks` | ignored paths linked into an agent's own copy of the project (default `["node_modules"]`), relative to the repository top |
 | `subagent.presets` | picks a DSH preset per role, for example `{"scout": "ptc", "worker": "standard"}` |

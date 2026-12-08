@@ -18,6 +18,7 @@ export interface LeadRecord {
   readonly approved?: string
   readonly approvedTasks?: readonly string[]
   readonly approvedText?: string
+  readonly approvedPath?: string
   readonly contractDirs: readonly string[]
   readonly takenOver: readonly string[]
 }
@@ -117,7 +118,7 @@ export function boardText(state: TeamState, now: number, limits: TeamLimits): st
         status === 'running' ? 'running' : status === 'completed' ? 'idle' : status,
         `${child.brief.task === undefined ? '' : `${child.brief.task} · `}${child.label}`,
         [full === undefined ? undefined : `ctx ${full}`, child.tasks > 1 ? `${child.tasks} tasks` : undefined, parked ? '1 parked' : undefined, waiting > 0 ? `${waiting} queued` : undefined,
-          child.budget === undefined ? undefined : `${child.calls}/${child.budget} calls`, child.compactions > 0 ? `compacted ${child.compactions}×` : undefined,
+          status === 'running' && child.calls > 0 ? `${child.calls} calls` : undefined, child.compactions > 0 ? `compacted ${child.compactions}×` : undefined,
           child.copy === undefined ? undefined : child.copy.conflicts.length > 0 ? `own copy · ${child.copy.conflicts.length} not merged` : 'own copy'].filter(part => part !== undefined).join(' · '),
       ]
     })))
