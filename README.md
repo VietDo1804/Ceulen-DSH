@@ -12,6 +12,15 @@ turn off.
 
 [All versions](#changelog) · [release pages](https://github.com/VietDo1804/Ceulen-DSH/releases)
 
+### 0.2.26 — 8 Dec 2026
+
+| | |
+|---|---|
+| **New: a change to what the team built needs no plan** | In orchestrator mode, a request to change a result the team delivered (wording, layout, a control) goes straight to the agent that built it as a follow-up, then one tester look. No new plan, contract or review card. In one measured session a change of that size took over 50 minutes as a new plan and about 9 as a follow-up. [Orchestrator mode](#orchestrator-mode) |
+| **Changed: one view, one worker** | The markup, styles and behaviour of a page or component are one task. A plan that splits them over several workers goes back to the lead once. [Orchestrator mode](#orchestrator-mode) |
+| **Changed: no tool-call budgets** | No agent is told to stop at a number of calls, and `delegate` no longer takes `budget`. A task is bounded by its goal and its `Acceptance` line, the done condition. The scout, reviewer and tester roles carry a done condition in every session, in and out of orchestrator mode. A scout, reviewer or tester past `subagent.team.longCalls` (40) is reported to the lead once. [Agent team](#agent-team) |
+| **Changed: less waiting in a run** | The harness moves the board rows at dispatch, the advisor counts its readings per plan, and `/orchestrator on` names the roles that run at `xhigh` or `max`. After a tester has looked at a changed view the lead takes one screenshot itself, and a tester compares the result with a reference you gave. [Orchestrator mode](#orchestrator-mode) |
+
 ### 0.2.25 — 7 Dec 2026
 
 | | |
@@ -150,7 +159,7 @@ in the TUI app, so the bundle applies its [TUI patches](#tui-patches) to the
 installed `dsh-tui` and a notice asks for one restart. After that restart a new
 install runs in the `thread` UI style; `/theme style` changes it.
 
-To pin a published release, name it: `ceulen-dsh@0.2.25`, for example.
+To pin a published release, name it: `ceulen-dsh@0.2.26`, for example.
 
 ### Install a release tarball
 
@@ -160,7 +169,7 @@ then:
 
 ```sh
 npm install -g @deepseek-ai/dsh@0.2.2-rc.5
-dsh plugin --profile tui add @deepseek-harness-tui/dsh-tui@0.20.2 file:/absolute/path/to/ceulen-dsh-0.2.25.tgz
+dsh plugin --profile tui add @deepseek-harness-tui/dsh-tui@0.20.2 file:/absolute/path/to/ceulen-dsh-0.2.26.tgz
 dsh --profile tui
 ```
 
@@ -185,7 +194,7 @@ dsh --profile tui
 
 The installer creates the profile under `${DSH_HOME:-$HOME/.dsh}/profiles/tui`
 and does not replace an existing profile's settings. To share the build, send
-the generated tarball (`release/ceulen-dsh-0.2.25.tgz` for this version); the
+the generated tarball (`release/ceulen-dsh-0.2.26.tgz` for this version); the
 other machine needs no clone and no build.
 
 ### Develop from a checkout
@@ -216,7 +225,7 @@ not hot-reload.
 /ceulen doctor   # compatibility and optional-backend diagnostics
 ```
 
-`/ceulen` shows the release line (`ceulen-dsh 0.2.25 (stable)`), the pinned
+`/ceulen` shows the release line (`ceulen-dsh 0.2.26 (stable)`), the pinned
 Ceulen version, and which modules are mounted. The bundle composes 34 rows.
 
 ### Update
@@ -235,7 +244,7 @@ Once the target version is published on npm, install it from a terminal by
 writing out the version:
 
 ```sh
-dsh plugin --profile tui add ceulen-dsh@0.2.25
+dsh plugin --profile tui add ceulen-dsh@0.2.26
 ```
 
 `/ceulen upgrade` prints that line with your profile and the current version.
@@ -249,7 +258,7 @@ and `--apply` says so instead of changing where the bundle comes from.
 
 ### Release line
 
-`package.json` carries this bundle's own version (`0.2.25`) plus
+`package.json` carries this bundle's own version (`0.2.26`) plus
 `release: { line: "stable", distTag: "stable" }`. The upstream Ceulen version it
 tracks lives in `upstream.lock.json` (`0.31.0`). The update check follows the
 `stable` npm dist-tag only, and reports `unknown` when that tag is missing
@@ -1870,6 +1879,54 @@ For the stock behaviour, add this to your profile's `cordis.patch.yml`:
 
 Each version has a tarball and checksums on its
 [release page](https://github.com/VietDo1804/Ceulen-DSH/releases), where one exists.
+
+### 0.2.26 — 8 Dec 2026
+
+Orchestrator mode after an audit of one real session: three requests had
+taken 27, 52 and over 50 minutes, and the page came out plain.
+
+- **New: follow-ups for a delivered result.** See
+  [Orchestrator mode](#orchestrator-mode).
+  - A request to change what the team built is a follow-up (`T1.f1`) to the
+    agent that built it, in the middle of a run and after the report alike.
+    Your request is the approval: no plan, no contract, no card. A tester
+    looks at the result when it changes what you see.
+  - A new plan file that writes the approved plan's files again, while that
+    plan's team is still there, is held once and points at the follow-up.
+    Written again, it is a new plan.
+- **Changed: one view is one task.** The lead's prompt and the advisor's plan
+  review say so, and a plan that gives a view's stylesheet to one worker and
+  its markup to another is sent back once.
+- **Changed: no tool-call budgets.** See [Agent team](#agent-team).
+  - `delegate` no longer takes `budget`, and no agent is told to wrap up at a
+    number of calls. Every orchestrator brief says so, and its `Acceptance`
+    line is the done condition.
+  - The `scout`, `reviewer` and `tester` roles carry a done condition in
+    every session: each question answered with `path:line` or "not found",
+    the whole requested scope read, every requested check with an outcome.
+  - New setting `subagent.team.longCalls` (default `40`): a scout, reviewer or
+    tester past that many calls is reported to the lead once. The agent is
+    told nothing. `0` turns it off.
+  - If your `RULES.md` asks for a tool-call budget in every delegated task,
+    take that line out: the lead still reads it.
+- **Changed: the advisor's plan review counts per plan file.** A second plan
+  in the same session gets its first reading back to the lead, and its card
+  reads **Plan review**. The advisor does not read a turn again at its end
+  when it read that turn's plan at the gate.
+- **Changed: the board follows a dispatch.** The harness marks a task's row
+  `in_progress` and adds a follow-up's row. The lead writes the board to
+  submit the plan and to record what it accepts.
+- **Changed: someone looks at the result.** A tester compares a view with the
+  reference its brief names, and after a tester's look the lead takes one
+  screenshot itself before it reports.
+- **New: `/orchestrator on` names slow efforts.** A role, or the lead, that
+  runs at `xhigh` or `max` is listed with what that costs per step.
+- **Changed: the `Direction:` line.** UX strict mode asks for it only for a
+  new page or view; a change to a page that has one adds none.
+- **Fixed: scopes.** A `Scope:` may list names in braces
+  (`app/demo/{page.tsx,demo.css}`), and a plan's write-scope cell keeps `**`
+  and `_` and is no longer cut at 120 characters, so a follow-up on `src/**`
+  may write `src/**`.
 
 ### 0.2.25 — 7 Dec 2026
 
