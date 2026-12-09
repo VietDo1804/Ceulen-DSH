@@ -23,7 +23,7 @@ import { runInHerdr, type HerdrPermission, type HerdrRoute } from './herdr.js'
 import { herdrEnv } from '../../core/herdr.js'
 import { planActive } from '../../core/plan-mode.js'
 import { getPonytailInstructions } from '../../vendor/ceulen/ponytail/instructions.js'
-import { composeRulesBlock, loadRules } from '../../vendor/ceulen/rules/rules.js'
+import { composeRulesBlock, loadRules, type RuleModel } from '../../vendor/ceulen/rules/rules.js'
 
 export const name = 'ceulen-subagent'
 export const inject = ['tools', 'commands', 'systemPrompt']
@@ -61,22 +61,38 @@ const READ_ONLY_ROLES = new Set(['planner', 'reviewer', 'scout'])
 
 const ROLE_HINTS = 'planner (design, no edits), reviewer (independent review, read-only sandbox), scout (codebase recon, read-only sandbox), tester (verification), worker (isolated implementation)'
 
+/** What a rule set says, wherever its files are: a copy of the project holds the same rules under other paths. */
+function rulesText(model: RuleModel): string {
+  return JSON.stringify(model.rules.map(rule => [rule.name, rule.description, rule.body, rule.sticky]))
+}
+
 /**
- * Inherited policy for delegated children — ports upstream ceulen's
- * ponytail-subagent hook: spawn children load neither extensions nor the
- * session system prompt, so the active ponytail discipline and the sticky
- * RULES.md block are prepended to the task. Fail-open: policy loading can
- * never block a dispatch.
+ * Policy a child's own system prompt does not hold, prepended to its task.
+ *
+ * A native child is a session of this process: the ponytail and rules modules
+ * write its system prompt as they write the lead's, so the same text in the
+ * task was a second copy (10k of a 14k first message in the 2026-12 logs, the
+ * brief last). `nativeCwd` is where such a child runs. It still gets the
+ * lead's rules when its own directory yields other rules: a `cwd` elsewhere,
+ * or an isolated copy, which leaves out ignored rule files.
+ *
+ * A herdr child (no `nativeCwd`) is a headless DSH without this bundle: no
+ * extension and no session prompt, so it gets the discipline and the rules.
+ * Fail-open: policy loading can never block a dispatch.
  */
-function inheritedPolicy(settings: CeulenSettings, cwd: string): string {
+function inheritedPolicy(settings: CeulenSettings, cwd: string, nativeCwd?: string): string {
   try {
+    const native = nativeCwd !== undefined
     const parts: string[] = []
-    if (process.env.PONYTAIL_SUBAGENT_SCOPE !== 'off' && settings.ponytail.level !== 'off') {
+    const ponytailHeld = native && isModuleEnabled('ponytail', settings)
+    if (!ponytailHeld && process.env.PONYTAIL_SUBAGENT_SCOPE !== 'off' && settings.ponytail.level !== 'off') {
       parts.push(getPonytailInstructions(settings.ponytail.level))
     }
     // The parent session's project rules, not those of the harness process cwd.
-    const rules = composeRulesBlock(loadRules(cwd), cwd)
-    if (rules !== undefined) parts.push(rules)
+    const model = loadRules(cwd)
+    const rules = composeRulesBlock(model, cwd)
+    const held = native && isModuleEnabled('rules', settings) && (nativeCwd === cwd || rulesText(loadRules(nativeCwd)) === rulesText(model))
+    if (rules !== undefined && !held) parts.push(rules)
     return parts.join('\n\n')
   } catch {
     return ''
@@ -272,15 +288,15 @@ function delegateTool(service: SubagentRuntimeLike, ctx: PluginContext, herdr: b
       const start = async (as: RoleDefinition, briefed: string, teamName?: string, ownCwd?: string): Promise<string> => {
         const route = resolveRole(as.name, settings.subagent)
         if (route === undefined) throw new Error(`role ${as.name} is not configured`)
+        const childCwd = ownCwd ?? (typeof input.cwd === 'string' && input.cwd.trim().length > 0 ? input.cwd.trim() : undefined)
         const request: Record<string, unknown> = {
-          prompt: [{ type: 'text', text: composePrompt(as, briefed, inheritedPolicy(settings, cwdOf(exec)), schemaFor(as.name)) }],
+          prompt: [{ type: 'text', text: composePrompt(as, briefed, inheritedPolicy(settings, cwdOf(exec), resolve(cwdOf(exec), childCwd ?? '')), schemaFor(as.name)) }],
           parent: agent,
           signal: exec.signal,
         }
         const preset = settings.subagent.presets[as.name]
         if (preset !== undefined) request.agentPreset = preset
-        if (ownCwd !== undefined) request.cwd = ownCwd
-        else if (typeof input.cwd === 'string' && input.cwd.trim().length > 0) request.cwd = input.cwd.trim()
+        if (childCwd !== undefined) request.cwd = childCwd
         const maxDepth = typeof service.resolveMaxDepth === 'function' ? service.resolveMaxDepth() : undefined
         if (maxDepth !== undefined) request.maxDepth = maxDepth
         if (route.route !== undefined) {
