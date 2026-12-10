@@ -234,6 +234,24 @@ do not assume a trimmed or full bundle. Missing/unused profiles need no setup.
 Run one read-only independent review of the compatibility delta, distinguishing
 pre-existing user edits; fix blockers and rerun affected checks before reporting.
 
+After the last core/profile package mutation (also on a no-version-change run),
+refresh any managed OpenCode Go snapshot from the public catalog. Use the verified
+npm `dsh` entrypoint and the resolved `DSH_HOME` from step 1:
+
+```sh
+node --experimental-import-meta-resolve scripts/sync-opencode-go-catalog.mjs "$(command -v dsh)"
+```
+
+The sync touches only snapshots marked `Official Go chat catalog snapshot` and
+the Go model data resolved by the installed pi-ai adapter. It keeps native
+transport metadata where valid, backfills missing models, and removes retired IDs
+from those pickers without deleting model preferences. A profile without a marker
+is not managed. On a sync error, stop before claiming the update is verified.
+If sync found managed configs, recheck their composed configs and verify the
+live list with `node scripts/check-opencode-go-picker.mjs` for an installed,
+managed ACP profile. If the Hermes override is managed, repeat the picker check
+with `--patch "$HOME/.hermes/dsh-acp-route.yml"`.
+
 After review and any resulting fixes/package operations, run all seven patch
 `check` commands and `node scripts/tui-question-fit-smoke.mjs` again for every
 installed TUI profile. This is the final gate,
