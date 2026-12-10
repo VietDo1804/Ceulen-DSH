@@ -12,6 +12,16 @@ turn off.
 
 [All versions](#changelog) · [release pages](https://github.com/VietDo1804/Ceulen-DSH/releases)
 
+### 0.2.27 — 10 Dec 2026
+
+| | |
+|---|---|
+| **New: `/brainstorming`** | Takes an idea through Brainstorm → Plan → Implement in one session. The model you are on asks its questions as cards, restates the idea, and asks once: keep brainstorming or enter Plan. Keep brainstorming asks which part to take further or what is still unclear. [Plan mode](#plan-mode) |
+| **New: a model for each phase** | `/ceulen-config` → Tasks → Plan mode sets a Brainstorm, a Planning and an Implementation route. Entering Plan selects the Planning route, and approving the plan selects the Implementation route. [Plan mode](#plan-mode) |
+| **Changed: the plan routes need `/brainstorming`** | `plan.model` and `plan.implement` apply only in a flow started with `/brainstorming`. A `/plan` on its own keeps the model you are on. [Plan mode](#plan-mode) |
+| **New: `/dsh-update` refreshes a hand-listed OpenCode Go model list** | A profile whose `cordis.patch.yml` lists the Go chat models under the line `# Official Go chat catalog snapshot` is brought in line with the public Go catalog after a DSH update: new models appear in the picker and retired ones leave it. A profile without that line is not touched. |
+| **Changed: a shorter first message for a subagent** | A `delegate` child that runs in the same process no longer gets a second copy of the discipline and your rules in its task. In the measured sessions that first message went from 14–15k characters to under 2k. [Agent team](#agent-team) |
+
 ### 0.2.26 — 8 Dec 2026
 
 | | |
@@ -159,7 +169,7 @@ in the TUI app, so the bundle applies its [TUI patches](#tui-patches) to the
 installed `dsh-tui` and a notice asks for one restart. After that restart a new
 install runs in the `thread` UI style; `/theme style` changes it.
 
-To pin a published release, name it: `ceulen-dsh@0.2.26`, for example.
+To pin a published release, name it: `ceulen-dsh@0.2.27`, for example.
 
 ### Install a release tarball
 
@@ -169,7 +179,7 @@ then:
 
 ```sh
 npm install -g @deepseek-ai/dsh@0.2.2-rc.5
-dsh plugin --profile tui add @deepseek-harness-tui/dsh-tui@0.20.2 file:/absolute/path/to/ceulen-dsh-0.2.26.tgz
+dsh plugin --profile tui add @deepseek-harness-tui/dsh-tui@0.20.2 file:/absolute/path/to/ceulen-dsh-0.2.27.tgz
 dsh --profile tui
 ```
 
@@ -194,7 +204,7 @@ dsh --profile tui
 
 The installer creates the profile under `${DSH_HOME:-$HOME/.dsh}/profiles/tui`
 and does not replace an existing profile's settings. To share the build, send
-the generated tarball (`release/ceulen-dsh-0.2.26.tgz` for this version); the
+the generated tarball (`release/ceulen-dsh-0.2.27.tgz` for this version); the
 other machine needs no clone and no build.
 
 ### Develop from a checkout
@@ -225,7 +235,7 @@ not hot-reload.
 /ceulen doctor   # compatibility and optional-backend diagnostics
 ```
 
-`/ceulen` shows the release line (`ceulen-dsh 0.2.26 (stable)`), the pinned
+`/ceulen` shows the release line (`ceulen-dsh 0.2.27 (stable)`), the pinned
 Ceulen version, and which modules are mounted. The bundle composes 35 rows.
 
 ### Update
@@ -244,7 +254,7 @@ Once the target version is published on npm, install it from a terminal by
 writing out the version:
 
 ```sh
-dsh plugin --profile tui add ceulen-dsh@0.2.26
+dsh plugin --profile tui add ceulen-dsh@0.2.27
 ```
 
 `/ceulen upgrade` prints that line with your profile and the current version.
@@ -258,7 +268,7 @@ and `--apply` says so instead of changing where the bundle comes from.
 
 ### Release line
 
-`package.json` carries this bundle's own version (`0.2.26`) plus
+`package.json` carries this bundle's own version (`0.2.27`) plus
 `release: { line: "stable", distTag: "stable" }`. The upstream Ceulen version it
 tracks lives in `upstream.lock.json` (`0.31.0`). The update check follows the
 `stable` npm dist-tag only, and reports `unknown` when that tag is missing
@@ -1892,6 +1902,53 @@ For the stock behaviour, add this to your profile's `cordis.patch.yml`:
 
 Each version has a tarball and checksums on its
 [release page](https://github.com/VietDo1804/Ceulen-DSH/releases), where one exists.
+
+### 0.2.27 — 10 Dec 2026
+
+`/brainstorming`: one session takes an idea from questions to a plan to the
+build, with a model for each phase.
+
+- **New: `/brainstorming [idea]`.** See [Plan mode](#plan-mode).
+  - The model you are on asks its questions one at a time, as cards. When
+    nothing that would change the idea is still open, it restates the idea
+    and shows one card: keep brainstorming or enter Plan.
+  - Keep brainstorming: a card asks which direction to take further or what
+    is still unclear, with the open points as options and room for your own
+    words. A new keep-or-plan card follows your answer.
+  - Enter Plan: plan mode starts on the Planning route. On the plan's review
+    card, Approve selects the Implementation route and Keep planning stays
+    on the Planning route.
+  - `/brainstorming off`, or `/plan off` before a plan is approved, returns
+    to the model the flow started on, unless you changed the model yourself
+    in between.
+  - If the model ends a turn without the card, the runtime shows it once.
+    `/brainstorming plan` enters Plan without the card.
+  - The flow is held in the session's memory: a restart or a new session
+    starts without it.
+- **New setting `plan.brainstorm`.** The route for the brainstorm phase,
+  written `provider/model[:effort]`. Blank, the default, keeps the model you
+  are on. `/ceulen-config` → Tasks → Plan mode shows it with Planning and
+  Implementation.
+- **Changed: the plan routes apply only in a `/brainstorming` flow.** Until
+  now `plan.model` applied whenever plan mode was on. A `/plan` on its own
+  now keeps the client's model, and only an accepted approval selects
+  `plan.implement`, never a draft.
+- **Changed: a native subagent's task is shorter.** `delegate` no longer
+  puts the discipline and your rules in front of the task of a child that
+  runs in the same process: that child's system prompt already holds both.
+  A first message of 14–15k characters became under 2k. A child in a herdr
+  pane gets both as before.
+- **New: the `dsh-update` skill refreshes a managed OpenCode Go model list.**
+  - `scripts/sync-opencode-go-catalog.mjs` reads the public Go catalog and
+    updates the model lists marked `# Official Go chat catalog snapshot` in a
+    profile's `cordis.patch.yml`, and the Go model data of the installed
+    adapter. Missing models are added and retired IDs leave the picker; your
+    model preferences are kept.
+  - A profile without the marker is not touched, and a marked list with
+    hand-edited entries is refused, not overwritten.
+  - `scripts/check-opencode-go-picker.mjs` compares the model picker of a
+    fresh ACP session with the catalog. It sends no model request.
+- The bundle composes 35 rows.
 
 ### 0.2.26 — 8 Dec 2026
 
