@@ -226,7 +226,7 @@ not hot-reload.
 ```
 
 `/ceulen` shows the release line (`ceulen-dsh 0.2.26 (stable)`), the pinned
-Ceulen version, and which modules are mounted. The bundle composes 34 rows.
+Ceulen version, and which modules are mounted. The bundle composes 35 rows.
 
 ### Update
 
@@ -748,7 +748,7 @@ Every area below is a module. `/ceulen modules` lists them, and
 | Agent bar | the Team and Subagents side panels, the progress band, `/agentbar` |
 | Dashboard | `/dashboard`: tasks, agents and activity |
 | Advisor | a second model reviews settled work and leaves one note with a severity; `/advisor`, `advisor` tool |
-| Plan mode | submitted plans are saved to `.dsh/plans/`; `/plan-approve`; separate model routes for planning and for implementing |
+| Plan mode | `/brainstorming` takes an idea through Brainstorm → Plan → Implement with a model route for each phase; submitted plans are saved to `.dsh/plans/`; `/plan-approve` |
 | Goal recovery | an active goal is resumed automatically after a provider error or `Esc` |
 | Cron | `cron` tool and `/cron`: persisted jobs that fire into the live session |
 
@@ -1113,9 +1113,22 @@ first. That first use costs one partial prompt-cache miss. With an empty
   `.dsh/plans/<timestamp>-<slug>.md`.
 - `/plan-approve [current|new|stay]` offers three paths: implement in this
   session, implement in a new session with a clean context, or keep planning.
-- `/ceulen-config` → Tasks → Plan mode sets separate models, efforts and
-  fallbacks for planning and for implementing. When a provider keeps failing,
-  the next untried fallback continues in a new turn of the same session.
+- `/brainstorming [idea]` starts an in-memory Brainstorm → Plan → Implement
+  flow in this session. The agent asks its questions as cards; once the idea is
+  settled the turn closes with one checkpoint: keep brainstorming (it then asks
+  what to take further or what is unclear) or enter Plan. `/brainstorming plan`
+  is the explicit fallback when the client cannot show the question;
+  `/brainstorming off` exits.
+- `/ceulen-config` → Tasks → Plan mode sets Brainstorm, Planning and Implementation
+  models and reasoning (`provider/model[:effort]`). These routes apply **only**
+  to a flow started with `/brainstorming`; independent `/plan` keeps the client
+  model. A blank route leaves selection to the client. Only an accepted plan
+  approval, not a draft, selects the Implementation route.
+- Planning and Implementation retain ordered fallbacks: after native recovery
+  is exhausted, the next untried fallback continues in a new turn. A manual
+  model or reasoning change wins until the next phase. Cancelling before
+  implementation restores the starting selection only if Ceulen still owns it.
+  Flow state is not restored after restart or carried into a fresh session.
 
 ### Goal recovery
 

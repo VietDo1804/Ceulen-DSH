@@ -17,7 +17,7 @@ export function planTargets(settings: CeulenSettings): string {
       ? 'client route'
       : `${route.provider}/${route.model}${route.reasoningEffort === undefined ? '' : `:${route.reasoningEffort}`}`
   }
-  return `plan ${show(settings.plan.model)} · implement ${show(settings.plan.implement)}`
+  return `brainstorm ${show(settings.plan.brainstorm)} · plan ${show(settings.plan.model)} · implement ${show(settings.plan.implement)}`
 }
 
 /** Parse `provider/model[:effort]`; empty clears the route. */

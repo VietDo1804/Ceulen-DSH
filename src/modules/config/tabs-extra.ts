@@ -34,14 +34,18 @@ export function buildExtraTabs(
           id: 'plan',
           label: 'Plan mode',
           rows: [
-            ...(['model', 'implement'] as const).flatMap(phase => {
-              const label = phase === 'model' ? 'Planning' : 'Implementation'
-              const fallbacks = phase === 'model' ? 'fallbacks' : 'implementFallbacks'
+            ...([
+              ['brainstorm', 'Brainstorming'],
+              ['model', 'Planning'],
+              ['implement', 'Implementation'],
+            ] as const).flatMap(([phase, label]) => {
+              // Brainstorming has no fallback chain: the flow moves on to Plan instead.
+              const fallbacks = phase === 'model' ? 'fallbacks' : phase === 'implement' ? 'implementFallbacks' : undefined
               return [
                 text(`plan.${phase}`, `${label} model`, settings.plan[phase], value => {
                   splitRoute(value)
                   settings.plan[phase] = value.trim()
-                }, { picker: true, placeholder: 'client route', description: 'provider/model[:effort]; empty inherits the client model. Choose a model before setting reasoning.' }),
+                }, { picker: true, placeholder: 'client route', description: 'provider/model[:effort]; empty inherits the client model. Applies only in the /brainstorming flow. Choose a model before setting reasoning.' }),
                 option(`plan.${phase}.reasoning`, `${label} reasoning`, splitRoute(settings.plan[phase])?.effort ?? 'auto', ['auto', ...REASONING_EFFORTS], value => {
                   const route = splitRoute(settings.plan[phase])
                   if (route === null) {
@@ -50,13 +54,15 @@ export function buildExtraTabs(
                   }
                   settings.plan[phase] = routeText(route.provider, route.model, value === 'auto' ? null : value as ReasoningEffort)
                 }, { description: 'Reasoning for this phase; auto uses the model default. Stored as the model route :effort suffix.' }),
-                text(`plan.${phase}.fallbacks`, `${label}: add fallback`, settings.plan[fallbacks].join(', '), value => {
-                  settings.plan[fallbacks] = routeList(value)
-                }, { picker: true, pickerAppend: true, placeholder: 'none', description: 'Ordered alternatives after native recovery is exhausted. Continues in a new turn on the next model; "-" clears the list.' }),
-                ...fallbackRows(`plan.${phase}`, () => settings.plan[fallbacks], value => { settings.plan[fallbacks] = value }),
+                ...(fallbacks === undefined ? [] : [
+                  text(`plan.${phase}.fallbacks`, `${label}: add fallback`, settings.plan[fallbacks].join(', '), value => {
+                    settings.plan[fallbacks] = routeList(value)
+                  }, { picker: true, pickerAppend: true, placeholder: 'none', description: 'Ordered alternatives after native recovery is exhausted. Continues in a new turn on the next model; "-" clears the list.' }),
+                  ...fallbackRows(`plan.${phase}`, () => settings.plan[fallbacks], value => { settings.plan[fallbacks] = value }),
+                ]),
               ]
             }),
-            info('plan.resolved', 'Resolves to', planTargets(settings), 'A /model switch during a phase stands the configured route down until the phase changes.'),
+            info('plan.resolved', 'Resolves to', planTargets(settings), 'Applies only to the /brainstorming flow: an independent /plan keeps the client route. A /model switch during a phase stands the configured route down until the phase changes.'),
           ],
         },
         {

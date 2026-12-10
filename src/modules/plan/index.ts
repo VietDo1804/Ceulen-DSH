@@ -28,6 +28,18 @@ import { parseRoute, type ParsedRoute } from '../../core/llm.js'
 import { registerCommandSafe, toolArgs } from '../../core/tools.js'
 import { logLine } from '../../core/log.js'
 import { planActive } from '../../core/plan-mode.js'
+import {
+  applyPhaseRoute,
+  approveImplement,
+  closeFlow,
+  currentSelection,
+  flowOf,
+  routeTarget,
+  selectSelection,
+  selectionKey,
+  setPhase,
+  type FlowPhase,
+} from '../../core/session-flow.js'
 
 export const name = 'ceulen-plan'
 export const inject = ['commands']
@@ -118,77 +130,193 @@ export function hasApprovedPlan(session: SessionLike | undefined): boolean {
 }
 
 /**
- * Apply the configured route for the phase the session is in, through the
- * Agent's own durable selection seam (`agent.model.select`). DSH 0.2.2 freezes
- * a step's selection before preparation and throws when the `agent/request`
- * waterfall proposes a different provider/model ("use agent.model.select()
- * before step preparation"), so the route is chosen on a phase flip rather
- * than per request.
+ * Apply the configured route for the phase of this session's brainstorming
+ * flow, through the Agent's own durable selection seam (`agent.model.select`).
+ * DSH 0.2.2 freezes a step's selection before preparation and throws when the
+ * `agent/request` waterfall proposes a different provider/model ("use
+ * agent.model.select() before step preparation"), so the route is chosen on a
+ * phase flip rather than per request.
  *
- * A client model switch during a phase stands the override down until the
- * phase flips, so `/model` is never silently undone by a stale config.
+ * Route selection is strictly flow-scoped: no flow (an independent `/plan`)
+ * means no selection, ever. A manual model OR effort switch during a phase
+ * stands the override down until the phase flips, so `/model` is never
+ * silently undone by a stale config.
  */
 export function installPhaseRoutes(ctx: PluginContext, agent: AgentLike): void {
   const seam = agent.model
-  let suppressed: 'plan' | 'implement' | undefined
+  let suppressed: FlowPhase | undefined
   let recorded: string | undefined
-  let lastPhase: 'plan' | 'implement' | undefined
+  let lastPhase: FlowPhase | undefined
   let fallbackRoute: ParsedRoute | undefined
   const tried = new Set<string>()
 
-  const sync = (approved = false): void => {
-    if (typeof seam?.select !== 'function') return
-    // Read per sync (a ~2 KB sync read) so a /ceulen-config edit applies to
-    // the running session instead of the next one.
-    const settings: CeulenSettings = loadSettingsSync()
-    // None of the feature's config: leave the host selection untouched.
-    if (settings.plan.model === '' && settings.plan.implement === '' && settings.plan.fallbacks.length === 0 && settings.plan.implementFallbacks.length === 0) return
-    const phase: 'plan' | 'implement' | undefined = approved ? 'implement' : planActive(ctx, agent)
-      ? 'plan'
-      : hasApprovedPlan(agent.session) ? 'implement' : undefined
-    if (phase === undefined) {
-      suppressed = undefined
-      recorded = undefined
-      lastPhase = undefined
-      fallbackRoute = undefined
-      tried.clear()
-      return
+  const warn = (text: string): void => {
+    logLine('plan', text)
+    try {
+      const service = ctx.get('tuiToast', false) as { show?(message: string): unknown } | undefined
+      service?.show?.(text)
+    } catch {
+      // Optional surface.
     }
+  }
+
+  const reset = (): void => {
+    suppressed = undefined
+    recorded = undefined
+    fallbackRoute = undefined
+    tried.clear()
+  }
+
+  /** `ok: false` means an approval could not be armed: the flow was rolled
+   * back to Plan, so the caller must stop the execution handoff. */
+  const sync = (approved = false, eventActive?: boolean): { ok: boolean; error?: string } => {
+    // No brainstorming flow: ordinary `/plan` must keep the client selection.
+    const flow = flowOf(agent)
+    if (flow === undefined) {
+      lastPhase = undefined
+      reset()
+      return { ok: true }
+    }
+    // Prefer the plan/mode event's own payload: the service's `pending` flag
+    // can report false while the active mode is still on.
+    const active = eventActive ?? planActive(ctx, agent)
+    if (flow.phase === 'implement') {
+      if (active) {
+        // The approval's own plan mode is still exiting; a later `/plan` that
+        // turns plan mode on again starts an independent plan with no routing.
+        if (flow.planExited === true) {
+          closeFlow(agent, false)
+          lastPhase = undefined
+          reset()
+          return { ok: true }
+        }
+      } else if (flow.planExited !== true) {
+        flow.planExited = true
+      }
+    } else if (flow.phase === 'brainstorm' && active) {
+      // A typed `/plan` during the flow belongs to it: enter the plan phase.
+      setPhase(flow, 'plan')
+    } else if (flow.phase === 'plan' && !flow.approved && !active && !approved) {
+      // Plan mode left without an accepted approval: close and restore the
+      // original selection only while the live selection is still ours.
+      closeFlow(agent, true)
+      lastPhase = undefined
+      reset()
+      return { ok: true }
+    }
+    if (approved && flow.phase !== 'implement') approveImplement(flow)
+    const phase = flow.phase
     // A phase flip re-applies the config: a switch made in the previous phase
     // does not carry over into the new one.
     if (phase !== lastPhase) {
-      suppressed = undefined
-      recorded = undefined
-      fallbackRoute = undefined
-      tried.clear()
+      reset()
     }
     lastPhase = phase
-    const key = routeKey(seam.current?.())
-    // The live selection is not the one we recorded: a human model switch.
-    if (suppressed !== phase && recorded !== undefined && key !== '' && key !== recorded) suppressed = phase
-    if (suppressed === phase) return
-    const target = fallbackRoute ?? (phase === 'plan' ? phaseRoute(settings.plan.model) : phaseRoute(settings.plan.implement))
+    // The brainstorming command owns its own initial selection; the phase
+    // router starts applying on the plan flip.
+    if (phase === 'brainstorm') return { ok: true }
+    // Read per sync (a ~2 KB sync read) so a /ceulen-config edit applies to
+    // the running session instead of the next one.
+    const settings: CeulenSettings = loadSettingsSync()
+    const liveKey = selectionKey(currentSelection(agent))
+    // The live selection is not the one we recorded: a human model/effort switch.
+    if (suppressed !== phase && recorded !== undefined && liveKey !== '' && liveKey !== recorded) suppressed = phase
+    if (suppressed === phase) return { ok: true }
+    const target = fallbackRoute ?? routeTarget(phase === 'plan' ? settings.plan.model : settings.plan.implement)
     if (target === undefined) {
-      recorded = key
-      return
+      // No route configured: leave the live selection alone.
+      recorded = liveKey
+      return { ok: true }
     }
-    seam.select(target)
-    recorded = routeKey(target)
+    const result = selectSelection(agent, flow, target)
+    if (result.ok) {
+      recorded = selectionKey(result.target)
+      return { ok: true }
+    }
+    const error = result.error ?? 'unknown error'
+    warn(`Could not select the ${phase} route: ${error}`)
+    // An approval is only armed by a selection that landed. Fail closed: roll
+    // the flow back to Plan so nothing executes on the previous model.
+    if (!approved || phase !== 'implement') return { ok: true }
+    flow.approved = false
+    setPhase(flow, 'plan')
+    lastPhase = 'plan'
+    const restored = applyPhaseRoute(agent, flow, settings.plan.model)
+    if (!restored.ok) logLine('plan', `could not restore the plan route: ${restored.error ?? 'unknown error'}`)
+    recorded = selectionKey(currentSelection(agent))
+    return { ok: false, error }
   }
 
   // Session publication forbids nested appends (model.select appends too).
-  ctx.on('session/event', (session: SessionLike | undefined, event: { type?: string } | undefined) => {
+  ctx.on('session/event', (session: SessionLike | undefined, event: { type?: string; data?: { active?: boolean } } | undefined) => {
     if (event?.type !== 'plan/mode') return
     if (session !== undefined && agent.session !== undefined && session !== agent.session) return
-    void Promise.resolve().then(() => sync()).catch(error => { logLine('plan', `phase route failed: ${String(error)}`) })
+    const active = typeof event.data?.active === 'boolean' ? event.data.active : undefined
+    void Promise.resolve().then(() => sync(false, active)).catch(error => { logLine('plan', `phase route failed: ${String(error)}`) })
   })
   // Approval queues plan-mode exit until pre-step, AFTER its model is frozen.
   // The successful tool result exposes approval before that boundary, even
   // when the plugin host cannot access the kernel's pending mode selection.
+
+  /** Cancel the plan-mode exit the accepted review already queued.
+   *
+   * The native controller only queues an exit (it applies at the next accepted
+   * pre-step), so a `block` decision alone cannot withdraw it: the pending
+   * selection must be overwritten with `active: true`. The `planMode` service
+   * is re-entered directly when the host exposes it; a TUI that hides it still
+   * reaches the same controller through the native `/plan` command, whose empty
+   * input runs `set(agent, true)`. `ok: false` means the exit may still apply,
+   * so the caller must say so instead of claiming plan mode was held. */
+  const holdPlanMode = async (signal?: AbortSignal): Promise<{ ok: boolean; error?: string }> => {
+    try {
+      const planMode = ctx.get('planMode', false) as { set?(target: unknown, active: boolean): unknown } | undefined
+      if (typeof planMode?.set === 'function') {
+        planMode.set(agent, true)
+        // A set that silently left a queued exit in place would be a lie.
+        return planActive(ctx, agent) ? { ok: true } : { ok: false, error: 'the plan-mode exit is still queued' }
+      }
+      const commands = ctx.commands as typeof ctx.commands & {
+        execute?(agent: AgentLike, line: string, attachments: unknown[], signal?: AbortSignal): Promise<unknown>
+      }
+      if (typeof commands.execute === 'function') {
+        const result = await commands.execute(agent, '/plan', [], signal ?? new AbortController().signal)
+        const envelope = result as { kind?: string; text?: string; result?: { kind?: string; text?: string } } | undefined
+        const record = envelope?.result ?? envelope
+        if (record?.kind === 'error') return { ok: false, error: record.text ?? 'plan mode did not re-enter' }
+        return { ok: true }
+      }
+      return { ok: false, error: 'plan mode is not reachable on this host' }
+    } catch (error) {
+      return { ok: false, error: String(error) }
+    }
+  }
+
   ctx.on('tools/post-execute', async (exec: { agent?: AgentLike; name?: string; signal?: AbortSignal }, result: { isError?: boolean; value?: { approved?: boolean } }, next: () => Promise<{ kind: string }>) => {
     const decision = await next()
-    if (exec.agent === agent && exec.name === EXIT_PLAN_TOOL && !exec.signal?.aborted && !result.isError && result.value?.approved === true && decision.kind === 'accept') sync(true)
-    return decision
+    if (exec.agent !== agent || exec.name !== EXIT_PLAN_TOOL || exec.signal?.aborted || result.isError || result.value?.approved !== true || decision.kind !== 'accept') return decision
+    // A draft alone never reaches this branch: only an accepted native review
+    // grants implementation, and only inside a brainstorming flow.
+    const flow = flowOf(agent)
+    if (flow === undefined || flow.phase === 'implement') return decision
+    const routed = sync(true)
+    if (routed.ok) return decision
+    // The approval must not stand. The native exit is already queued, so cancel
+    // it first (awaiting the async command path) and then report the failure as
+    // this tool's own error: the model never starts implementing on the
+    // previous model.
+    const held = await holdPlanMode(exec.signal)
+    if (!held.ok) {
+      const text = `Could not select the implement route (${routed.error ?? 'unknown error'}) and could not hold plan mode (${held.error ?? 'unknown error'}); the queued plan-mode exit may still apply. Do NOT start implementing: tell the user plan mode could not be held, ask them to fix plan.implement or pick a model, then present the plan again.`
+      warn(text)
+      return { kind: 'block', feedback: [{ type: 'text', text }] }
+    }
+    return {
+      kind: 'block',
+      feedback: [{
+        type: 'text',
+        text: `Could not select the implement route (${routed.error ?? 'unknown error'}); the plan was not approved and this session stays in plan mode. Fix plan.implement or pick a model, then present the plan again.`,
+      }],
+    }
   })
   ctx.on('agent/request-error', async (payload: {
     agent: AgentLike
@@ -201,22 +329,31 @@ export function installPhaseRoutes(ctx: PluginContext, agent: AgentLike): void {
     if (action !== undefined || payload.signal.aborted) return action
     if (!['RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT', 'EMPTY_RESPONSE', 'AUTH', 'QUOTA', 'ACCOUNT_QUOTA', 'NO_ADAPTER', 'MISSING_CREDENTIAL', 'INVALID_CREDENTIAL'].includes(payload.failure.code)) return action
     sync()
-    if (lastPhase === undefined || suppressed === lastPhase || typeof seam?.select !== 'function' || typeof agent.whenIdle !== 'function') return action
+    const flow = flowOf(agent)
+    if (flow === undefined || lastPhase === undefined || lastPhase === 'brainstorm' || suppressed === lastPhase || typeof seam?.select !== 'function' || typeof agent.whenIdle !== 'function') return action
     const settings = loadSettingsSync().plan
     const candidates = lastPhase === 'plan' ? settings.fallbacks : settings.implementFallbacks
     tried.add(routeKey(seam.current?.()))
     const target = candidates.map(phaseRoute).find(route => route !== undefined && !tried.has(routeKey(route)))
-    if (target === undefined) return action
+    if (target === undefined) {
+      warn(`No ${lastPhase} fallback route left; automatic continuation stopped.`)
+      return action
+    }
+    const result = selectSelection(agent, flow, target)
+    if (!result.ok) {
+      warn(`Could not select the ${lastPhase} fallback: ${result.error ?? 'unknown error'}`)
+      return action
+    }
     fallbackRoute = target
-    seam.select(target)
-    recorded = routeKey(target)
-    tried.add(recorded)
+    recorded = selectionKey(result.target)
+    tried.add(routeKey(target))
     // ponytail: a step freezes its route; resume on a new turn rather than
     // retrying the same frozen step. Failed attempts execute no tool calls.
     const prompt = `The ${lastPhase} model request failed (${payload.failure.code}). Continue the current task on fallback ${recorded}; preserve the current plan-mode state and all user instructions. Inspect existing work before continuing; do not repeat completed actions.`
     // The failed driver does not drain followups queued while still running.
     void agent.whenIdle().then(() => {
-      if (!payload.signal.aborted && routeKey(seam.current?.()) === routeKey(target)) deliver(agent, prompt)
+      if (payload.signal.aborted || flowOf(agent) !== flow || flow.phase !== lastPhase) return
+      if (selectionKey(currentSelection(agent)) === selectionKey(target)) deliver(agent, prompt)
     }).catch(error => { logLine('plan', `fallback continuation failed: ${String(error)}`) })
     logLine('plan', `${lastPhase} fallback selected: ${recorded} (${payload.failure.code})`)
     return action
@@ -295,6 +432,31 @@ export function apply(ctx: PluginContext): void {
     installPhaseRoutes(ctx, agent)
   })
 
+  /** Leave plan mode; a failed transition blocks the execution handoff. */
+  const leavePlanMode = async (target: AgentLike, signal?: AbortSignal): Promise<{ ok: boolean; error?: string }> => {
+    try {
+      const planMode = ctx.get('planMode', false) as { set?(agent: unknown, active: boolean): unknown } | undefined
+      if (typeof planMode?.set === 'function') {
+        planMode.set(target, false)
+        return { ok: true }
+      }
+      const commands = ctx.commands as typeof ctx.commands & {
+        execute?(agent: AgentLike, line: string, attachments: unknown[], signal?: AbortSignal): Promise<unknown>
+      }
+      if (typeof commands.execute === 'function') {
+        const result = await commands.execute(target, '/plan off', [], signal ?? new AbortController().signal)
+        const envelope = result as { kind?: string; text?: string; result?: { kind?: string; text?: string } } | undefined
+        const record = envelope?.result ?? envelope
+        if (record?.kind === 'error') return { ok: false, error: record.text ?? 'plan mode did not exit' }
+        return { ok: true }
+      }
+      // No surface can turn the mode off: only harmless when it is already off.
+      return planActive(ctx, target) ? { ok: false, error: 'plan mode is not reachable on this host' } : { ok: true }
+    } catch (error) {
+      return { ok: false, error: String(error) }
+    }
+  }
+
   registerCommandSafe(ctx, {
     name: 'plan-approve',
     description: 'Approve the saved plan: execute here, clear context and execute, or keep planning',
@@ -358,7 +520,11 @@ export function apply(ctx: PluginContext): void {
             return { kind: 'success', text: 'Continuing in plan mode with your feedback.' }
           }
           mode = label === CURRENT_OPTION ? 'current' : label === NEW_SESSION_OPTION ? 'new' : label === STAY_OPTION ? 'stay' : ''
-        } catch {
+        } catch (error) {
+          // A dismissed review means "keep planning and let me speak", not a
+          // usage failure and never an automatic approval.
+          const code = String((error as { code?: unknown } | undefined)?.code ?? '')
+          if (code.startsWith('ASK_')) return { kind: 'success', text: 'Continuing in plan mode.' }
           mode = ''
         }
       }
@@ -366,27 +532,44 @@ export function apply(ctx: PluginContext): void {
       if (mode !== 'current' && mode !== 'new') {
         return { kind: 'error', text: 'Usage: /plan-approve current|new|stay' }
       }
-
-      // Leaving plan mode is shared by both execution paths; failures here are
-      // non-fatal (`/plan off` remains the manual escape).
-      try {
-        const planMode = ctx.get('planMode', false) as { set?(agent: unknown, active: boolean): unknown } | undefined
-        if (typeof planMode?.set === 'function') planMode.set(agent, false)
-        else {
-          const commands = ctx.commands as typeof ctx.commands & { execute?(agent: AgentLike, line: string, attachments: unknown[], signal?: AbortSignal): Promise<unknown> }
-          await commands.execute?.(agent, '/plan off', [], signal)
-        }
-      } catch {
-        // Optional surface.
-      }
+      if (signal?.aborted) return { kind: 'error', text: 'Approval was cancelled; plan mode unchanged.' }
 
       if (mode === 'current') {
+        // Only this explicit approval (like an accepted native exit_plan_mode)
+        // may select the implement route. Drafts, stay and feedback never do.
+        const flow = flowOf(agent)
+        const settings = loadSettingsSync()
+        if (flow !== undefined && flow.phase !== 'implement') {
+          approveImplement(flow)
+          const applied = applyPhaseRoute(agent, flow, settings.plan.implement)
+          if (!applied.ok) {
+            flow.approved = false
+            setPhase(flow, 'plan')
+            applyPhaseRoute(agent, flow, settings.plan.model)
+            return { kind: 'error', text: `Could not select the implement model (${applied.error ?? 'unknown error'}); staying in plan mode.` }
+          }
+        }
+        const left = await leavePlanMode(agent, signal)
+        if (!left.ok) {
+          // Do not hand off execution when the mode transition failed.
+          if (flow !== undefined && flow.phase === 'implement') {
+            flow.approved = false
+            setPhase(flow, 'plan')
+            applyPhaseRoute(agent, flow, settings.plan.model)
+          }
+          return { kind: 'error', text: `Could not leave plan mode (${left.error ?? 'unknown error'}); not executing.` }
+        }
+        // The approval's own plan mode is done; a later `/plan` is independent.
+        if (flow !== undefined) flow.planExited = true
         deliver(agent, executionPrompt(relativePlan, 'current'))
         return { kind: 'success', text: `Approved — executing in this session (plan: ${relativePlan}).` }
       }
       // 'new' without a client that starts the fresh session (web, plain REPL):
       // compact the history through the native manual-compaction seam, then
       // execute from the plan in this session.
+      // V1 does not promise to carry the implement route into the fresh session.
+      const left = await leavePlanMode(agent, signal)
+      if (!left.ok) return { kind: 'error', text: `Could not leave plan mode (${left.error ?? 'unknown error'}); not executing.` }
       const compaction = ctx.get('compaction', false) as {
         compactNow?(agent: unknown, signal: AbortSignal): Promise<unknown>
       } | undefined

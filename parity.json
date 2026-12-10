@@ -93,8 +93,17 @@
       "status": "port",
       "dsh": "native plan mode plus .dsh/plans/ persistence, per-phase plan/implement model routes, and the /plan-approve 3-option handoff (current|new|stay)",
       "phase": 6,
-      "notes": "DSH owns /plan, the guidance section, and the exit_plan_mode review; this module saves the submitted plan markdown to <cwd>/.dsh/plans/ the moment exit_plan_mode is called (same-title refinement overwrites), routes requests to plan.model while plan mode is active and plan.implement once a plan exists (a /model switch during a phase stands the configured route down), and adds ceulen's /plan-approve over the native userQuestions service. The question intent (kind plan-approve, fresh/stay labels + execution prompt) lets a TUI start a real fresh session; other surfaces keep the compaction fallback through ctx.compaction.compactNow, then a plan-file handoff.",
+      "notes": "DSH owns /plan, the guidance section, and exit_plan_mode review. Ceulen saves submitted plans in .dsh/plans/ and adds /plan-approve. Only flows started with /brainstorming use plan.model and plan.implement; implementation requires explicit accepted approval, never just a draft. Manual model or effort changes win until the phase changes. Independent /plan keeps client selection. Fresh-session approval retains its native handoff/compaction behavior without inheriting in-memory flow routing.",
       "rowId": "ceulen-plan"
+    },
+    {
+      "name": "brainstorm",
+      "category": "Tasks",
+      "status": "native",
+      "dsh": "`/brainstorming [off|plan|<idea>]` starts an in-memory Brainstorm → Plan → Implement flow with configured phase models; completed brainstorming replies get one keep-or-plan checkpoint even if the model forgets the tool",
+      "phase": 6,
+      "notes": "Prompt section order 84 and brainstorm_checkpoint share a runtime checkpoint over userQuestions. Completed turns with assistant output ask after publication and idle, with per-turn deduplication and stale-answer cancellation. /brainstorming plan is the explicit fallback; the native /plan command covers hosts hiding planMode. Phase routes use agent.model.select before the next request. Off/cancel conditionally restores the origin selection. State is per-session and lost on restart; no design document is written by brainstorming.",
+      "rowId": "ceulen-brainstorm"
     },
     {
       "name": "goal-retry",

@@ -72,6 +72,8 @@
       name: 'ceulen-dsh/modules/evo'
     - id: ceulen-plan
       name: 'ceulen-dsh/modules/plan'
+    - id: ceulen-brainstorm
+      name: 'ceulen-dsh/modules/brainstorm'
     - id: ceulen-goal-retry
       name: 'ceulen-dsh/modules/goal-retry'
     - id: ceulen-notebooklm

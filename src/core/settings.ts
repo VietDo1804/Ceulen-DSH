@@ -164,6 +164,8 @@ export interface CeulenSettings {
   }
   /** Per-phase routes over the native plan mode: plan on one model, execute on another. */
   plan: {
+    /** Route used while `/brainstorming` is active; empty inherits the client route. Applies only to the brainstorming flow. */
+    brainstorm: string
     /** Route used while plan mode is active; empty inherits the client route. */
     model: string
     /** Route used once a plan was submitted; empty inherits the client route. */
@@ -255,8 +257,8 @@ export function defaultSettings(): CeulenSettings {
     steering: { models: ['deepseek-v4.1-flash', 'deepseek-flash'], bashLookups: 'redirect', cold: [], coldModels: [] },
     // ponytail: `*` = inherit the parent route, so a fresh install assumes no provider.
     subagent: { roles: { fast: ['*'], coder: ['*'], smart: ['*'] }, models: {}, thinking: {}, presets: {}, team: { compactAt: 0.5, stallMinutes: 6, deliverSeconds: 120, longCalls: 40, copyLinks: ['node_modules'] }, nudge: { models: ['deepseek-v4.1-flash', 'deepseek-flash'], discoveryAfter: 10, reviewAfterFiles: 3, reconMinContext: 60_000 } },
-    // Both phases inherit the client's model until a route is configured.
-    plan: { model: '', implement: '', fallbacks: [], implementFallbacks: [] },
+    // The three phases inherit the client's model until a route is configured.
+    plan: { brainstorm: '', model: '', implement: '', fallbacks: [], implementFallbacks: [] },
     usage: { enabled: true, showStatus: true, intervalMinutes: 5, providers: [] },
     agentbar: { autoOpen: true },
     tui: { autoPatch: true },
@@ -485,6 +487,7 @@ export function normalizeSettings(raw: unknown, env = true): CeulenSettings {
       },
     },
     plan: {
+      brainstorm: str(plan.brainstorm, base.plan.brainstorm).trim(),
       model: str(plan.model, base.plan.model).trim(),
       implement: str(plan.implement, base.plan.implement).trim(),
       fallbacks: dedupeRoutes(strArray(plan.fallbacks)),
