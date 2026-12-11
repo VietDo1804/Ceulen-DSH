@@ -14,6 +14,8 @@ import { isModuleEnabled, loadSettingsSync, type CeulenSettings } from '../../co
 import { asRecord, ceulenTool, cwdOf, objectSchema, registerCommandSafe, registerPromptSection, registerToolSafe, errorMessage } from '../../core/tools.js'
 import { displayPath, settingsPath } from '../../core/paths.js'
 import { logLine } from '../../core/log.js'
+import { agentRoute } from '../../core/route.js'
+import { steeredRouteName } from '../../core/variants.js'
 import { describeRoute, resolveRole, roleByName, roleNames, REVIEWER_SCHEMA, ROLES, type RoleDefinition } from './roles.js'
 import { contractBlock, parseTypedReply, type SchemaNode } from './schema.js'
 import { installOrchestrator, type Orchestration, type TeamCall } from './orchestrator.js'
@@ -78,19 +80,22 @@ function rulesText(model: RuleModel): string {
  *
  * A herdr child (no `nativeCwd`) is a headless DSH without this bundle: no
  * extension and no session prompt, so it gets the discipline and the rules.
- * Fail-open: policy loading can never block a dispatch.
+ *
+ * Both follow the child's model (`route`), as they do in a system prompt: the
+ * discipline goes to a steered route, and a rule with `when-model` to its
+ * models. Fail-open: policy loading can never block a dispatch.
  */
-function inheritedPolicy(settings: CeulenSettings, cwd: string, nativeCwd?: string): string {
+function inheritedPolicy(settings: CeulenSettings, cwd: string, route: string | undefined, nativeCwd?: string): string {
   try {
     const native = nativeCwd !== undefined
     const parts: string[] = []
     const ponytailHeld = native && isModuleEnabled('ponytail', settings)
-    if (!ponytailHeld && process.env.PONYTAIL_SUBAGENT_SCOPE !== 'off' && settings.ponytail.level !== 'off') {
+    if (!ponytailHeld && steeredRouteName(route) && process.env.PONYTAIL_SUBAGENT_SCOPE !== 'off' && settings.ponytail.level !== 'off') {
       parts.push(getPonytailInstructions(settings.ponytail.level))
     }
     // The parent session's project rules, not those of the harness process cwd.
     const model = loadRules(cwd)
-    const rules = composeRulesBlock(model, cwd)
+    const rules = composeRulesBlock(model, cwd, route)
     const held = native && isModuleEnabled('rules', settings) && (nativeCwd === cwd || rulesText(loadRules(nativeCwd)) === rulesText(model))
     if (rules !== undefined && !held) parts.push(rules)
     return parts.join('\n\n')
@@ -288,7 +293,7 @@ function delegateTool(service: SubagentRuntimeLike, ctx: PluginContext, herdr: b
         if (route === undefined) throw new Error(`role ${as.name} is not configured`)
         const childCwd = ownCwd ?? (typeof input.cwd === 'string' && input.cwd.trim().length > 0 ? input.cwd.trim() : undefined)
         const request: Record<string, unknown> = {
-          prompt: [{ type: 'text', text: composePrompt(as, briefed, inheritedPolicy(settings, cwdOf(exec), resolve(cwdOf(exec), childCwd ?? '')), schemaFor(as.name)) }],
+          prompt: [{ type: 'text', text: composePrompt(as, briefed, inheritedPolicy(settings, cwdOf(exec), route.route === undefined ? agentRoute(agent) : `${route.route.provider}/${route.route.model}`, resolve(cwdOf(exec), childCwd ?? '')), schemaFor(as.name)) }],
           parent: agent,
           signal: exec.signal,
         }
@@ -349,10 +354,11 @@ function delegateTool(service: SubagentRuntimeLike, ctx: PluginContext, herdr: b
       // ... and a worker or tester waits for the user's approval of the plan it belongs to.
       await orchestration.admit(agent, role.name, task, exec)
       if (input.runner === 'herdr') {
-        const prompt = composePrompt(role, briefed, inheritedPolicy(settings, cwdOf(exec)), schema)
+        const pane = herdrRoute(resolution, agent)
+        const prompt = composePrompt(role, briefed, inheritedPolicy(settings, cwdOf(exec), pane === undefined ? undefined : `${pane.provider}/${pane.model}`), schema)
         const cwd = typeof input.cwd === 'string' && input.cwd.trim().length > 0 ? resolve(cwdOf(exec), input.cwd.trim()) : cwdOf(exec)
         const permission: HerdrPermission = READ_ONLY_ROLES.has(role.name) || planActive(ctx, agent) ? 'read-only' : 'workspace-write'
-        return runInHerdr({ role: role.name, label: labelFor(input, role), prompt, cwd, route: herdrRoute(resolution, agent), permission, signal: exec.signal })
+        return runInHerdr({ role: role.name, label: labelFor(input, role), prompt, cwd, route: pane, permission, signal: exec.signal })
       }
       const subagentId = await start(role, briefed)
       return { kind: 'activation', subagentId }

@@ -28,6 +28,10 @@
 //   A guard rule is NEVER sticky: the harness checks it per tool call, so it
 //   costs no prompt bytes. A guard with a `description:` also stays listed in
 //   the rulebook; a guard without one exists only as a check.
+//   `when-model` (comma-separated parts of `provider/model`, `*` for all)
+//   keeps a sticky or rulebook rule out of the prompt of every other model: a
+//   rule written for one model's habits is a constraint the others pay for.
+//   It does not scope a guard; a guard runs for every model.
 // - Content BEFORE the first `##` heading (i.e. a heading-less RULES.md) is one
 //   sticky rule named `RULES` — OMP's plain-prose RULES.md still works.
 // - `# title` and `### x` are NOT rule headings; `##` inside a ``` fence is text.
@@ -80,7 +84,7 @@ export interface RuleSource {
 }
 
 const HEADING = /^##\s+(.+?)\s*$/;
-const DIRECTIVE = /^(description|when-tool|when-match|when-action):\s*(.*)$/i;
+const DIRECTIVE = /^(description|when-tool|when-match|when-action|when-model):\s*(.*)$/i;
 const FENCE = /^\s*(?:```|~~~)/;
 // A token only counts as an import when `@` starts a line or follows whitespace
 // (so `user@example.com` and `git@github.com:o/r.git` are never imports).
@@ -107,6 +111,8 @@ export interface LoadedRule {
   sticky: boolean;
   /** Present = a `when-*` guard: checked per tool call, never in the prompt. */
   guard?: RuleGuard;
+  /** Present = `when-model`: in the prompt only for a route that contains one of these. */
+  models?: string[];
 }
 
 export interface RuleModel {
@@ -176,9 +182,19 @@ function makeRule(name: string, rawLines: string[], source: string): LoadedRule 
           action: directives.get("when-action") === "deny" ? "deny" : "audit",
         };
 
+  const models = (directives.get("when-model") ?? "").split(",").map((entry) => entry.trim()).filter((entry) => entry !== "");
+
   const body = lines.join("\n").trim();
   // A guard is checked per call, never appended: it must cost no prompt bytes.
-  return { name, description, body, source, sticky: description === undefined && guard === undefined, ...(guard === undefined ? {} : { guard }) };
+  return {
+    name,
+    description,
+    body,
+    source,
+    sticky: description === undefined && guard === undefined,
+    ...(guard === undefined ? {} : { guard }),
+    ...(models.length === 0 ? {} : { models }),
+  };
 }
 
 /** Parse one RULES.md into rules. A heading-less file (plain prose) is ONE sticky
@@ -522,24 +538,35 @@ function renderSticky(rules: LoadedRule[], cwd: string, cap = STICKY_CHAR_CAP): 
   return [parts.join("\n"), marker].filter((text) => text !== "").join("\n").trim();
 }
 
+/** Whether a rule reaches the prompt of a session on `route` (`provider/model`). An unknown route gets only the rules for every model. */
+export function ruleShown(rule: LoadedRule, route: string | undefined): boolean {
+  if (rule.models === undefined) return true;
+  return route !== undefined && rule.models.some((entry) => entry === "*" || route.includes(entry));
+}
+
 /** The one file every sticky rule comes from, or undefined when there are several (or none). */
 function stickySource(rules: LoadedRule[]): string | undefined {
   const first = rules[0]?.source;
   return first !== undefined && rules.every((rule) => rule.source === first) ? first : undefined;
 }
 
-/** The `<user-rules>` block, or undefined when nothing in it would reach the prompt. */
-export function composeRulesBlock(model: RuleModel, cwd: string): string | undefined {
+/**
+ * The `<user-rules>` block for a session on `route`, or undefined when nothing
+ * in it would reach the prompt. Without a route: the rules meant for every model.
+ */
+export function composeRulesBlock(model: RuleModel, cwd: string, route?: string): string | undefined {
   if (model.rules.length === 0) return undefined;
 
+  const sticky = model.sticky.filter((rule) => ruleShown(rule, route));
+  const rulebook = model.rulebook.filter((rule) => ruleShown(rule, route));
   const sections: string[] = [];
-  if (model.sticky.length > 0) {
-    const shared = stickySource(model.sticky);
+  if (sticky.length > 0) {
+    const shared = stickySource(sticky);
     const from = shared === undefined ? "" : ` (from ${displayPath(shared, cwd)})`;
-    sections.push(`Sticky rules — ALWAYS in effect for this session${from}:\n\n${renderSticky(model.sticky, cwd)}`);
+    sections.push(`Sticky rules — ALWAYS in effect for this session${from}:\n\n${renderSticky(sticky, cwd)}`);
   }
-  if (model.rulebook.length > 0) {
-    const lines = model.rulebook.map((rule) => `- ${rule.name}: ${rule.description}`).join("\n");
+  if (rulebook.length > 0) {
+    const lines = rulebook.map((rule) => `- ${rule.name}: ${rule.description}`).join("\n");
     sections.push(`Rulebook — read the full body with rule_get("<name>") before applying one:\n${lines}`);
   }
   // Guards alone cost no prompt text: they are checked per tool call.

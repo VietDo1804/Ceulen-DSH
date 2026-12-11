@@ -25,8 +25,8 @@ function steeredLead(agent: unknown): boolean {
   return lead !== undefined && lead.session?.header?.parentSession === undefined && steeredRoute(lead)
 }
 
-// One text for every route: a prompt section cannot see the selected model,
-// so a line addressed to one model family would be read by all of them.
+// Working habits for the steered routes. A frontier model already has them,
+// and each line is one more constraint it reads on every request.
 const GUIDANCE = `Model steering (Ceulen):
 - Act with tools early: a short intent line, then the first call. Do not narrate a plan you can execute.
 - After a failed command, read the error and change the approach. Never repeat an identical failing call; vary the command or inspect the precondition.
@@ -75,7 +75,8 @@ export function apply(ctx: PluginContext): void {
   registerPromptSection(ctx, {
     name: 'ceulen:steering',
     order: 85,
-    text: GUIDANCE,
+    interpolate: false,
+    text: (context = {}) => steeredRoute(context.scope) ? GUIDANCE : '',
   })
 
   // Evaluated per request with the live agent as scope, so a /model switch
@@ -172,11 +173,11 @@ export function apply(ctx: PluginContext): void {
 
   registerCommandSafe(ctx, {
     name: 'steering',
-    description: 'Show the model-family steering guidance',
+    description: 'Show the steering guidance the steered routes get',
     handler() {
       return {
         kind: 'success',
-        text: `Steering is active (prompt order 85).\n\n${GUIDANCE}\n\nDSH owns reasoning levels, reasoning stripping, and its own provider error taxonomy; only Ceulen-specific hints are ported.`,
+        text: `Steering is active (prompt order 85) on the routes in steering.models (${loadSettingsSync().steering.models.join(', ') || 'none'}); other models get none of it.\n\n${GUIDANCE}\n\nDSH owns reasoning levels, reasoning stripping, and its own provider error taxonomy; only Ceulen-specific hints are ported.`,
       }
     },
   })

@@ -3,7 +3,8 @@ import { isModuleEnabled, loadSettingsSync, type RuleGuardMode } from '../../cor
 import { ceulenHome } from '../../core/paths.js'
 import { asRecord, ceulenTool, clampText, objectSchema, registerCommandSafe, registerPromptSection, registerToolSafe, cwdOf } from '../../core/tools.js'
 import { logLine } from '../../core/log.js'
-import { clearRuleCache, displayPath, loadRules, type LoadedRule, type RuleModel } from '../../vendor/ceulen/rules/rules.js'
+import { clearRuleCache, composeRulesBlock, displayPath, loadRules, ruleShown, type LoadedRule, type RuleModel } from '../../vendor/ceulen/rules/rules.js'
+import { agentRoute } from '../../core/route.js'
 import { ASK_TOOLS, userTextOf } from '../../core/user-words.js'
 import { allowedByAnswer, redactSearchResult, secretDenyReason, SecretGrants, secretInCall } from './secrets.js'
 
@@ -15,17 +16,17 @@ export const inject = ['tools', 'commands', 'systemPrompt']
  * rule whole once the block passes its cap and tells only the model, so the
  * owner of RULES.md never learns that a rule stopped applying.
  */
-export function droppedSticky(model: RuleModel): string[] {
-  const block = model.block
+export function droppedSticky(model: RuleModel, block = model.block, route?: string): string[] {
   if (block === undefined) return []
   // A rule's heading is `### name` when every rule shares one file, `### name (path)` otherwise.
   const headings = new Set(block.split('\n').filter(line => line.startsWith('### ')).map(line => line.slice(4).replace(/ \([^()]*\)$/, '')))
-  return model.sticky.filter(rule => !headings.has(rule.name)).map(rule => rule.name)
+  return model.sticky.filter(rule => ruleShown(rule, route) && !headings.has(rule.name)).map(rule => rule.name)
 }
 
-function statusText(model: RuleModel, cwd: string, mode: RuleGuardMode): string {
-  const dropped = droppedSticky(model)
-  const names = (rules: { name: string }[]) => rules.map(rule => rule.name).join(', ') || '(none)'
+function statusText(model: RuleModel, cwd: string, mode: RuleGuardMode, route?: string): string {
+  const dropped = droppedSticky(model, composeRulesBlock(model, cwd, route), route)
+  // A rule for certain models shows them, and whether this session's model is one.
+  const names = (rules: LoadedRule[]) => rules.map(rule => rule.models === undefined ? rule.name : `${rule.name} [${rule.models.join(', ')}: ${ruleShown(rule, route) ? 'sent' : 'not sent to this model'}]`).join(', ') || '(none)'
   const sources = model.sources.length === 0
     ? []
     : [
@@ -124,15 +125,19 @@ export function apply(ctx: PluginContext): void {
   registerPromptSection(ctx, {
     name: 'ceulen:rules',
     order: 55,
-    text: () => {
+    // Evaluated per request with the live agent as scope: a rule with
+    // `when-model` follows the session's model, also after a /model switch.
+    text: (context = {}) => {
       try {
         const model = loadRules(currentCwd, ceulenHome(), true)
-        const dropped = droppedSticky(model).join(', ')
+        const route = agentRoute(context.scope as Parameters<typeof agentRoute>[0])
+        const block = composeRulesBlock(model, currentCwd, route)
+        const dropped = droppedSticky(model, block, route).join(', ')
         if (dropped !== lastDropped) {
           lastDropped = dropped
           if (dropped !== '') logLine('rules', `sticky rules dropped from the prompt (block over its cap): ${dropped}`)
         }
-        return model.block ?? ''
+        return block ?? ''
       } catch {
         return ''
       }
@@ -258,7 +263,7 @@ export function apply(ctx: PluginContext): void {
     name: 'rules',
     description: 'Show or reload the sticky RULES.md, rulebook and behaviour guards',
     input: { hint: '[status|reload]' },
-    handler({ rawInput }) {
+    handler({ rawInput, agent }) {
       const action = rawInput.trim().split(/\s+/).filter(Boolean)[0] ?? 'status'
       if (action === 'reload') {
         clearRuleCache()
@@ -270,7 +275,7 @@ export function apply(ctx: PluginContext): void {
       const secrets = rules.secrets === 'ask'
         ? 'Secret files: ask — a call that names .env, ~/.ssh or a saved login waits until you allow that file.'
         : `Secret files: ${rules.secrets}${rules.secrets === 'audit' ? ' — matches are logged, nothing is held.' : ''}`
-      return { kind: 'success', text: clampText(`${statusText(model, currentCwd, rules.guards)}\n${secrets}`) }
+      return { kind: 'success', text: clampText(`${statusText(model, currentCwd, rules.guards, agentRoute(agent))}\n${secrets}`) }
     },
   })
 }

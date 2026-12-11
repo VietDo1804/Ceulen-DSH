@@ -5,6 +5,8 @@ import { isModuleEnabled, loadSettingsSync, updateSettings } from '../../core/se
 import { ceulenTool, clampText, objectSchema, registerCommandSafe, registerPromptSection, registerToolSafe, errorMessage } from '../../core/tools.js'
 import { compareSemver, parseSemver } from '../../core/version.js'
 import { logLine } from '../../core/log.js'
+import { agentRoute } from '../../core/route.js'
+import { steeredRouteName } from '../../core/variants.js'
 
 export const name = 'ceulen-rtk'
 
@@ -117,7 +119,8 @@ export function apply(ctx: PluginContext): void {
   registerPromptSection(ctx, {
     name: 'ceulen:rtk',
     order: 110,
-    text: () => loadSettingsSync().rtk.enabled
+    // A habit for the steered routes; every model still has the `rtk` tool and its description.
+    text: (context = {}) => loadSettingsSync().rtk.enabled && steeredRouteName(agentRoute(context.scope as Parameters<typeof agentRoute>[0]))
       ? 'RTK is available for commands you run for their output: git, test runners, linters, builds, docker/kubectl. For one such command, call the `rtk` tool first; if it returns a rewritten command, run that with bash. Reading, searching and listing files is not RTK work: use `read`, `grep` and `glob`, because only `read` lets `edit` and `write` accept the file. Chains, redirects, inline scripts, and unsupported commands pass through unchanged. Never claim a saving you did not measure.'
       : '',
   })

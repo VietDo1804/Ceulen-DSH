@@ -770,7 +770,7 @@ Every area below is a module. `/ceulen modules` lists them, and
 | Rules | sticky rules in `.dsh/RULES.md`, a rulebook served by `rule_get`, and `when-*` guards checked before every tool call; `/rules` |
 | Secret files | a call that names `.env`, `~/.ssh`, a saved login or the DSH credential store waits until you allow that file. [Guide](#secret-files) |
 | Rewind files | `/rewind-files`: the project files as they were at an earlier message, with undo. [Guide](#rewinding-files) |
-| Ponytail | `/ponytail off\|lite\|full\|ultra`: prompt discipline against over-engineering, with review and audit skills |
+| Ponytail | `/ponytail off\|lite\|full\|ultra`: prompt discipline against over-engineering, sent to the `steering.models` routes, with review and audit skills |
 | Web guard | fetch and capture refuse non-public targets; loopback and LAN dev servers stay reachable for audits |
 
 ### Tools
@@ -796,7 +796,7 @@ Every area below is a module. `/ceulen modules` lists them, and
 | Area | What it gives you |
 |---|---|
 | Memory | [Munin long-term memory](#long-term-memory-munin): `munin_search`, `munin_get`, `munin_store` and eight more tools, a Memory Protocol in the prompt, `/munin-status`, an optional failover server |
-| Steering | model-family prompt hints and `/steering`; extra tool habits for DeepSeek flash routes only |
+| Steering | prompt hints, `/steering` and extra tool habits, for DeepSeek flash routes only |
 | Providers | `/zai` and `/provider-compat`, with ready provider recipes |
 | Usage | `/usage`: subscription windows and credits for OpenCode Go, Z.AI, Command Code and Codex, plus a footer segment |
 | Context | `/context`: a colored grid of what fills the context window, by category |
@@ -1084,6 +1084,9 @@ For routes listed in `steering.models` (default `deepseek-v4.1-flash` and
 - a playbook in the prompt shows an efficient way to work: one opening
   codemode batch of searches and reads, a need → tool map, and delegating only
   when it pays;
+- the Ponytail discipline (`/ponytail`), the steering note and the RTK note
+  are in the prompt. Another model gets none of the three: on a frontier model
+  they changed no result and each is one more constraint to read;
 - a bash call that only greps, cats or finds files is not run. The reply names
   the equivalent `grep`, `read` or `glob` call. Sending the same command again
   runs it, and so does a command you typed out yourself in your message.
@@ -1694,6 +1697,20 @@ Never force-push a shared branch.
 
 `rules.guards` sets the mode: `audit` logs matches, `enforce` denies the rules
 that chose `deny`, `off` disables the check. `/rules status` lists every guard.
+
+A rule written for one model's habits can name that model, and stays out of
+every other model's prompt:
+
+```md
+## codemode-first
+when-model: deepseek-v4.1-flash, deepseek-flash
+Two or more independent lookups go in one codemode call.
+```
+
+`when-model` takes parts of `provider/model`, separated by commas (`*` for
+all). It works on an always-on rule and on a rulebook entry, follows a `/model`
+switch, and also decides what a subagent on another model is sent. It does not
+scope a guard. `/rules status` shows whether the current model gets the rule.
 
 #### Secret files
 
