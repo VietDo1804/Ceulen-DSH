@@ -1099,6 +1099,14 @@ For routes listed in `steering.models` (default `deepseek-v4.1-flash` and
 Every other route keeps the untuned tools, and a `/model` switch swaps the two
 sets before the next step.
 
+Every other route also loses five of DSH's own prompt notes: the ones that
+send a model to `read`, `glob` and `grep` in place of a shell command, and to
+a `read` before each `edit` or `write`. A frontier model reads a file range
+with one shell command where those notes cost it several calls; on
+gpt-6.1-sol the same fix took about 40% fewer tokens without them. The tools
+stay, and so do the notes on exit codes, background jobs and untrusted web
+content.
+
 `steering.cold` (tool names, such as MCP tools a route never uses) is held
 behind `ceulen_tools` on those routes, and also on the routes in
 `steering.coldModels`, which get that hold and nothing else of the steering.

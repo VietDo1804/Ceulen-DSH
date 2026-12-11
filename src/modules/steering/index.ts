@@ -35,6 +35,16 @@ const GUIDANCE = `Model steering (Ceulen):
 - Honor the selected thinking level; do not compensate for a low level with long prose.
 - When a tool result is truncated, narrow the query instead of re-running it unchanged.`
 
+/**
+ * DSH's own notes that send a model to `read`, `glob` and `grep` and away from
+ * the shell, and to a `read` before each edit. They are sent to the steered
+ * routes only. On gpt-6.1-sol the same fix took 12 to 17 requests without
+ * them and 19 to 21 with them (2026-12-11, three runs each, same result and
+ * no tool error): it reads with one `rg`/`sed` command where the notes make
+ * it take several calls, and it still edits with `edit` and `apply_patch`.
+ */
+const SHELL_HABIT_NOTES: ReadonlySet<string> = new Set(['tool:read', 'tool:glob', 'tool:grep', 'tool:edit', 'tool:write'])
+
 export function sessionMovedOn(agent: AgentLike, reviewedSeq: number | undefined): boolean {
   if (reviewedSeq === undefined) return false
   const current = agent.session.seq
@@ -97,12 +107,16 @@ export function apply(ctx: PluginContext): void {
     text: (context = {}) => heldToolsNote(context.scope),
   })
 
-  // The same agent gets a note in place of each held server's instructions
+  // An agent off the steered routes loses DSH's shell-habit notes here, and
+  // the same hook gives a note in place of each held server's instructions
   // (DSH section `mcp:<server>`) until it reaches one of that server's tools.
   ctx.on('system-prompt/assemble', async (_assembly: unknown, context: { agent?: unknown; scope?: unknown } | undefined, next: () => Promise<{ sections?: Array<{ name: string; text: string }> }>) => {
     const assembly = await next()
     const agent = context?.agent ?? context?.scope
     if (agent === undefined) return assembly
+    if (!steeredRoute(agent)) {
+      for (const section of assembly.sections ?? []) if (SHELL_HABIT_NOTES.has(section.name)) section.text = ''
+    }
     let visible: string[] | undefined
     for (const section of assembly.sections ?? []) {
       if (!section.name.startsWith('mcp:') || section.text.length === 0) continue
