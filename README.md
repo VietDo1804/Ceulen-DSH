@@ -852,6 +852,9 @@ Appearance, Model, Memory, Context, Shell, Tasks, Providers, Tools, Plugins.
 - Model rows open a filterable list of every model your providers advertise.
   A typed `provider/model[:effort]` is accepted when the list has no match, and
   `-` clears the row.
+- Model → Full tuning holds the models that get the full text
+  (`steering.models`): five slots, each picked from the model list. See
+  [Steering for DeepSeek flash routes](#steering-for-deepseek-flash-routes).
 - API-key rows (Munin, Brave, Z.AI) mask the input and write to the DSH
   credential store, so a key never lands in `settings.json` or the transcript.
 - `/ceulen config <tab>` prints one tab; `/ceulen config --raw` prints the
@@ -1081,6 +1084,8 @@ Set the decision model with `/classifier model <route>[,<fallback>]`. A
 For routes listed in `steering.models` (default `deepseek-v4.1-flash` and
 `deepseek-flash`), and for no other model:
 
+- every `RULES.md` rule marked `when-model: tuned` is in the prompt (see
+  [Rules and guards](#rules-and-guards));
 - a playbook in the prompt shows an efficient way to work: one opening
   codemode batch of searches and reads, a need → tool map, and delegating only
   when it pays;
@@ -1098,6 +1103,13 @@ For routes listed in `steering.models` (default `deepseek-v4.1-flash` and
 
 Every other route keeps the untuned tools, and a `/model` switch swaps the two
 sets before the next step.
+
+The list is yours to change, in `/ceulen-config` → Model → Full tuning: up to
+five models, one per slot. A slot picks a `provider/model` from the model list;
+the "All as text" row also takes a bare model id (`deepseek-v4.1-flash`
+matches every provider that serves it) or `*` for every model. A change
+applies from the next request. The text was written for DeepSeek flash and
+measured on it; on a model you add, check that it helps.
 
 Every other route also loses five of DSH's own prompt notes: the ones that
 send a model to `read`, `glob` and `grep` in place of a shell command, and to
@@ -1706,19 +1718,23 @@ Never force-push a shared branch.
 `rules.guards` sets the mode: `audit` logs matches, `enforce` denies the rules
 that chose `deny`, `off` disables the check. `/rules status` lists every guard.
 
-A rule written for one model's habits can name that model, and stays out of
-every other model's prompt:
+A rule written for one model's habits can say so, and stays out of every other
+model's prompt:
 
 ```md
 ## codemode-first
-when-model: deepseek-v4.1-flash, deepseek-flash
+when-model: tuned
 Two or more independent lookups go in one codemode call.
 ```
 
-`when-model` takes parts of `provider/model`, separated by commas (`*` for
-all). It works on an always-on rule and on a rulebook entry, follows a `/model`
-switch, and also decides what a subagent on another model is sent. It does not
-scope a guard. `/rules status` shows whether the current model gets the rule.
+`when-model: tuned` sends the rule to the models in `steering.models`, the
+list in `/ceulen-config` → Model → Full tuning, so the rules follow that list
+without an edit of `RULES.md`. `when-model` also takes parts of
+`provider/model`, separated by commas (`*` for all), next to `tuned` or in
+its place. It works on an always-on rule and on a rulebook entry, follows a
+`/model` switch, and also decides what a subagent on another model is sent. It
+does not scope a guard. `/rules status` shows whether the current model gets
+the rule.
 
 #### Secret files
 

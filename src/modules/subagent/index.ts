@@ -83,7 +83,7 @@ function rulesText(model: RuleModel): string {
  *
  * Both follow the child's model (`route`), as they do in a system prompt: the
  * discipline goes to a steered route, and a rule with `when-model` to its
- * models. Fail-open: policy loading can never block a dispatch.
+ * models (`tuned` = the steered routes). Fail-open: policy loading can never block a dispatch.
  */
 function inheritedPolicy(settings: CeulenSettings, cwd: string, route: string | undefined, nativeCwd?: string): string {
   try {
@@ -95,7 +95,7 @@ function inheritedPolicy(settings: CeulenSettings, cwd: string, route: string | 
     }
     // The parent session's project rules, not those of the harness process cwd.
     const model = loadRules(cwd)
-    const rules = composeRulesBlock(model, cwd, route)
+    const rules = composeRulesBlock(model, cwd, route, settings.steering.models)
     const held = native && isModuleEnabled('rules', settings) && (nativeCwd === cwd || rulesText(loadRules(nativeCwd)) === rulesText(model))
     if (rules !== undefined && !held) parts.push(rules)
     return parts.join('\n\n')

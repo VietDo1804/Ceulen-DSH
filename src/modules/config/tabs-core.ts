@@ -1,4 +1,4 @@
-import { PONYTAIL_LEVELS, REASONING_EFFORTS, RULE_GUARD_MODES, SECRET_GUARD_MODES, UX_MODES, type CeulenSettings, type ReasoningEffort } from '../../core/settings.js'
+import { PONYTAIL_LEVELS, REASONING_EFFORTS, routeBase, RULE_GUARD_MODES, SECRET_GUARD_MODES, STEERED_MODEL_SLOTS, UX_MODES, type CeulenSettings, type ReasoningEffort } from '../../core/settings.js'
 import { ROLES } from '../subagent/roles.js'
 import { info, number, option, secret, text, toggle } from './rows.js'
 import { roleSelector, routeList, routeText, splitList, splitRoute } from './helpers.js'
@@ -24,6 +24,35 @@ export function fallbackRows(owner: string, get: () => string[], set: (routes: s
       set(routes)
     }, { description: 'Reasoning for this fallback only; auto uses its model default.' }),
   ])
+}
+
+/**
+ * The models that get the full text (`steering.models`): one picker row per
+ * slot, and the whole list as text for an entry the picker cannot give, such
+ * as a bare model id that matches every provider.
+ */
+export function tunedModelRows(settings: CeulenSettings): ConfigRow[] {
+  const get = (): string[] => settings.steering.models
+  const put = (entries: readonly string[]): void => {
+    // A route matches without its effort, so `provider/model:high` would match nothing.
+    const next = [...new Set(entries.map(entry => (entry.includes('/') ? routeBase(entry) : entry.trim())).filter(entry => entry !== ''))]
+    if (next.length > STEERED_MODEL_SLOTS) throw new Error(`At most ${STEERED_MODEL_SLOTS} models get the full text; clear a slot first.`)
+    settings.steering.models = next
+  }
+  return [
+    ...Array.from({ length: STEERED_MODEL_SLOTS }, (_, index) => text(`steering.models.${index}`, `Model ${index + 1}`, get()[index] ?? '', next => {
+      const entries = [...get()]
+      const value = next.trim()
+      if (value === '') entries.splice(index, 1)
+      else if (index < entries.length) entries[index] = value
+      else entries.push(value)
+      put(entries)
+    }, { picker: true, placeholder: 'empty', description: 'A model that gets the full text. Enter picks one from the model list; type "-" in the picker to empty this slot.' })),
+    text('steering.models', 'All as text', get().join(', '), value => {
+      put(splitList(value === '-' ? '' : value))
+    }, { placeholder: 'none', description: `The same ${STEERED_MODEL_SLOTS} slots, comma-separated. An entry is part of provider/model: a bare model id (deepseek-v4.1-flash) matches every provider, * matches every model, "-" clears the list.` }),
+    info('steering.models.gets', 'They get', 'discipline, playbook, tuned tools, tuned rules', 'The Ponytail discipline, the steering playbook, the RTK note, the tuned tool definitions, the bash-lookup redirect, DSH\'s own shell-habit notes, and every RULES.md rule marked "when-model: tuned". Every other model gets a short prompt without them. Applies from the next request.'),
+  ]
 }
 
 /** The per-role model/reasoning rows, reused by the Model tab. */
@@ -132,6 +161,11 @@ export function buildCoreTabs(settings: CeulenSettings, context: ConfigContext, 
           id: 'subagents',
           label: 'Subagents',
           rows: subagentRows,
+        },
+        {
+          id: 'tuning',
+          label: 'Full tuning',
+          rows: tunedModelRows(settings),
         },
       ],
     },

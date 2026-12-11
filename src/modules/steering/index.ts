@@ -191,7 +191,7 @@ export function apply(ctx: PluginContext): void {
     handler() {
       return {
         kind: 'success',
-        text: `Steering is active (prompt order 85) on the routes in steering.models (${loadSettingsSync().steering.models.join(', ') || 'none'}); other models get none of it.\n\n${GUIDANCE}\n\nDSH owns reasoning levels, reasoning stripping, and its own provider error taxonomy; only Ceulen-specific hints are ported.`,
+        text: `Steering is active (prompt order 85) on the routes in steering.models (${loadSettingsSync().steering.models.join(', ') || 'none'}); other models get none of it. The list is in /ceulen-config, Model, Full tuning.\n\n${GUIDANCE}\n\nDSH owns reasoning levels, reasoning stripping, and its own provider error taxonomy; only Ceulen-specific hints are ported.`,
       }
     },
   })

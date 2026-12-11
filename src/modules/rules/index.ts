@@ -16,17 +16,17 @@ export const inject = ['tools', 'commands', 'systemPrompt']
  * rule whole once the block passes its cap and tells only the model, so the
  * owner of RULES.md never learns that a rule stopped applying.
  */
-export function droppedSticky(model: RuleModel, block = model.block, route?: string): string[] {
+export function droppedSticky(model: RuleModel, block = model.block, route?: string, tuned: readonly string[] = []): string[] {
   if (block === undefined) return []
   // A rule's heading is `### name` when every rule shares one file, `### name (path)` otherwise.
   const headings = new Set(block.split('\n').filter(line => line.startsWith('### ')).map(line => line.slice(4).replace(/ \([^()]*\)$/, '')))
-  return model.sticky.filter(rule => ruleShown(rule, route) && !headings.has(rule.name)).map(rule => rule.name)
+  return model.sticky.filter(rule => ruleShown(rule, route, tuned) && !headings.has(rule.name)).map(rule => rule.name)
 }
 
-function statusText(model: RuleModel, cwd: string, mode: RuleGuardMode, route?: string): string {
-  const dropped = droppedSticky(model, composeRulesBlock(model, cwd, route), route)
+function statusText(model: RuleModel, cwd: string, mode: RuleGuardMode, route?: string, tuned: readonly string[] = []): string {
+  const dropped = droppedSticky(model, composeRulesBlock(model, cwd, route, tuned), route, tuned)
   // A rule for certain models shows them, and whether this session's model is one.
-  const names = (rules: LoadedRule[]) => rules.map(rule => rule.models === undefined ? rule.name : `${rule.name} [${rule.models.join(', ')}: ${ruleShown(rule, route) ? 'sent' : 'not sent to this model'}]`).join(', ') || '(none)'
+  const names = (rules: LoadedRule[]) => rules.map(rule => rule.models === undefined ? rule.name : `${rule.name} [${rule.models.join(', ')}: ${ruleShown(rule, route, tuned) ? 'sent' : 'not sent to this model'}]`).join(', ') || '(none)'
   const sources = model.sources.length === 0
     ? []
     : [
@@ -126,13 +126,15 @@ export function apply(ctx: PluginContext): void {
     name: 'ceulen:rules',
     order: 55,
     // Evaluated per request with the live agent as scope: a rule with
-    // `when-model` follows the session's model, also after a /model switch.
+    // `when-model` follows the session's model, also after a /model switch,
+    // and `when-model: tuned` follows the `steering.models` setting.
     text: (context = {}) => {
       try {
         const model = loadRules(currentCwd, ceulenHome(), true)
         const route = agentRoute(context.scope as Parameters<typeof agentRoute>[0])
-        const block = composeRulesBlock(model, currentCwd, route)
-        const dropped = droppedSticky(model, block, route).join(', ')
+        const tuned = loadSettingsSync().steering.models
+        const block = composeRulesBlock(model, currentCwd, route, tuned)
+        const dropped = droppedSticky(model, block, route, tuned).join(', ')
         if (dropped !== lastDropped) {
           lastDropped = dropped
           if (dropped !== '') logLine('rules', `sticky rules dropped from the prompt (block over its cap): ${dropped}`)
@@ -271,11 +273,12 @@ export function apply(ctx: PluginContext): void {
       }
       if (action !== 'status') return { kind: 'error', text: 'usage: /rules [status|reload]' }
       const model = loadRules(currentCwd, ceulenHome(), true)
-      const rules = loadSettingsSync().rules
+      const settings = loadSettingsSync()
+      const rules = settings.rules
       const secrets = rules.secrets === 'ask'
         ? 'Secret files: ask — a call that names .env, ~/.ssh or a saved login waits until you allow that file.'
         : `Secret files: ${rules.secrets}${rules.secrets === 'audit' ? ' — matches are logged, nothing is held.' : ''}`
-      return { kind: 'success', text: clampText(`${statusText(model, currentCwd, rules.guards, agentRoute(agent))}\n${secrets}`) }
+      return { kind: 'success', text: clampText(`${statusText(model, currentCwd, rules.guards, agentRoute(agent), settings.steering.models)}\n${secrets}`) }
     },
   })
 }

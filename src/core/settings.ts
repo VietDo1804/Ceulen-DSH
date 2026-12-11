@@ -115,8 +115,14 @@ export interface CeulenSettings {
   rtk: {
     enabled: boolean
   }
-  /** Harness playbook and bash-lookup redirect for lead routes matching `models` (substring; `*` = all; [] = off). */
+  /** Everything tuned for one model's habits, for the routes matching `models`. */
   steering: {
+    /**
+     * The models that get the full text (substring of `provider/model`; `*` = all;
+     * [] = none): the Ponytail discipline, the steering playbook, the RTK note, the
+     * tuned tools, the bash-lookup redirect, DSH's shell-habit notes and every rule
+     * marked `when-model: tuned`. At most {@link STEERED_MODEL_SLOTS}; the first ones count.
+     */
     models: string[]
     /** `redirect` denies bash calls that only grep/cat/sed -n/find files and names the dedicated call; `off` lets them run. */
     bashLookups: 'redirect' | 'off'
@@ -284,6 +290,14 @@ function str(value: unknown, fallback: string): string {
 
 function nullableStr(value: unknown): string | null {
   return typeof value === 'string' && value.trim().length > 0 ? value.trim() : null
+}
+
+/** How many models `steering.models` holds: each one is a model the full text was tried on. */
+export const STEERED_MODEL_SLOTS = 5
+
+/** `steering.models` as stored: trimmed, no repeats, the first {@link STEERED_MODEL_SLOTS}. */
+export function steeredModels(entries: readonly string[]): string[] {
+  return [...new Set(entries.map(entry => entry.trim()).filter(entry => entry !== ''))].slice(0, STEERED_MODEL_SLOTS)
 }
 
 function strArray(value: unknown): string[] {
@@ -461,7 +475,7 @@ export function normalizeSettings(raw: unknown, env = true): CeulenSettings {
     },
     rtk: { enabled: bool(rtk.enabled, base.rtk.enabled) },
     steering: {
-      models: Array.isArray(steering.models) ? strArray(steering.models) : base.steering.models,
+      models: Array.isArray(steering.models) ? steeredModels(strArray(steering.models)) : base.steering.models,
       bashLookups: steering.bashLookups === 'off' ? 'off' : 'redirect',
       cold: Array.isArray(steering.cold) ? strArray(steering.cold) : base.steering.cold,
       coldModels: Array.isArray(steering.coldModels) ? strArray(steering.coldModels) : base.steering.coldModels,
