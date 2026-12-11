@@ -121,12 +121,10 @@ function promptText(): string {
   try {
     const settings = loadSettingsSync()
     if (!isModuleEnabled('subagent', settings)) return ''
-    return [
-      '## Ceulen subagent roles',
-      '',
-      `Role-shaped delegation uses \`delegate\`, which starts a fresh-context child with a role persona: ${ROLE_HINTS}. Each role resolves its provider/model route from \`subagent.roles\`, \`subagent.models\`, and \`subagent.thinking\` in the Ceulen settings (\`${displayPath(settingsPath())}\`); a \`*\` chain entry inherits this session's route. The child does not see this conversation, so make the task self-contained. Use native \`subagent\` for plain delegation and \`subagent_fork\` when the child needs this conversation.`,
-      ...(herdrEnv() === undefined ? [] : ['', HERDR_HINT]),
-    ].join('\n')
+    // The roles, their routes and when to use `subagent` instead are in the
+    // `delegate` tool's own description; a section saying it again cost 690
+    // characters in every request.
+    return herdrEnv() === undefined ? '' : HERDR_HINT
   } catch {
     return ''
   }

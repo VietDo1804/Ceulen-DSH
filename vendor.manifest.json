@@ -84,7 +84,7 @@
       "module": "skills",
       "source": "skills/ponytail/SKILL.md",
       "target": "skills/ponytail/SKILL.md",
-      "mode": "copy"
+      "mode": "patched"
     },
     {
       "module": "skills",

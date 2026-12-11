@@ -492,9 +492,15 @@ function renderSticky(rules: LoadedRule[], cwd: string, cap = STICKY_CHAR_CAP): 
   const parts: string[] = [];
   let used = 0;
   let dropped = 0;
+  // One file for every rule: its path goes in the block's heading, once. A path
+  // on each rule spent the cap on the home directory's name, so the same
+  // RULES.md lost its last rule under a longer DSH_HOME.
+  const shared = stickySource(rules);
 
   for (const rule of rules) {
-    const part = `### ${rule.name} (${displayPath(rule.source, cwd)})\n${rule.body}\n`;
+    const part = shared === undefined
+      ? `### ${rule.name} (${displayPath(rule.source, cwd)})\n${rule.body}\n`
+      : `### ${rule.name}\n${rule.body}\n`;
     if (used + part.length > cap) {
       if (used === 0) {
         // First rule alone blows the cap — truncate it rather than dump it all.
@@ -516,17 +522,27 @@ function renderSticky(rules: LoadedRule[], cwd: string, cap = STICKY_CHAR_CAP): 
   return [parts.join("\n"), marker].filter((text) => text !== "").join("\n").trim();
 }
 
-/** The `<user-rules>` block, or undefined when no RULES.md exists anywhere. */
+/** The one file every sticky rule comes from, or undefined when there are several (or none). */
+function stickySource(rules: LoadedRule[]): string | undefined {
+  const first = rules[0]?.source;
+  return first !== undefined && rules.every((rule) => rule.source === first) ? first : undefined;
+}
+
+/** The `<user-rules>` block, or undefined when nothing in it would reach the prompt. */
 export function composeRulesBlock(model: RuleModel, cwd: string): string | undefined {
   if (model.rules.length === 0) return undefined;
 
   const sections: string[] = [];
   if (model.sticky.length > 0) {
-    sections.push(`Sticky rules — ALWAYS in effect for this session:\n\n${renderSticky(model.sticky, cwd)}`);
+    const shared = stickySource(model.sticky);
+    const from = shared === undefined ? "" : ` (from ${displayPath(shared, cwd)})`;
+    sections.push(`Sticky rules — ALWAYS in effect for this session${from}:\n\n${renderSticky(model.sticky, cwd)}`);
   }
   if (model.rulebook.length > 0) {
     const lines = model.rulebook.map((rule) => `- ${rule.name}: ${rule.description}`).join("\n");
     sections.push(`Rulebook — read the full body with rule_get("<name>") before applying one:\n${lines}`);
   }
+  // Guards alone cost no prompt text: they are checked per tool call.
+  if (sections.length === 0) return undefined;
   return `<user-rules>\n${sections.join("\n\n")}\n</user-rules>`;
 }

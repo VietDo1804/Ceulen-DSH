@@ -3,9 +3,45 @@ import { join } from 'node:path'
 import type { PluginContext } from '../../core/types.js'
 import { packageFile } from '../../core/paths.js'
 import { logLine } from '../../core/log.js'
+import { isModuleEnabled, loadSettingsSync } from '../../core/settings.js'
 
 export const name = 'ceulen-skills'
 export const inject = ['skills']
+
+/**
+ * The module whose tools a bundled skill teaches. With that module disabled
+ * the tools do not exist, so the skill stays out of the catalog. Kept here and
+ * not in the skill files: most of them are verbatim upstream copies.
+ */
+const OWNER: Readonly<Record<string, string>> = {
+  a2a: 'a2a',
+  cron: 'cron',
+  evo: 'evo',
+  munin: 'munin',
+  notebooklm: 'notebooklm',
+  web: 'web',
+  'ux-capture': 'ux',
+  'ux-design': 'ux',
+  'ux-presets': 'ux',
+  'ux-routing': 'ux',
+  ponytail: 'ponytail',
+  'ponytail-audit': 'ponytail',
+  'ponytail-debt': 'ponytail',
+  'ponytail-gain': 'ponytail',
+  'ponytail-help': 'ponytail',
+  'ponytail-review': 'ponytail',
+  review: 'subagent',
+  'contract-first': 'subagent',
+}
+
+/**
+ * Skills the user starts and the model does not pick by itself. In 209
+ * sessions (2026-11-27 to 12-10) the model never loaded a2a, cron, evo,
+ * notebooklm, ponytail-audit or ponytail-debt, and each cost a catalog line in
+ * every request. `ponytail` is the text the ponytail prompt section already
+ * holds: 42 loads in that time were a second copy.
+ */
+const USER_ONLY: ReadonlySet<string> = new Set(['a2a', 'cron', 'evo', 'notebooklm', 'ponytail', 'ponytail-audit', 'ponytail-debt'])
 
 interface Frontmatter {
   meta: Record<string, string>
@@ -62,6 +98,7 @@ export function apply(ctx: PluginContext): void {
     return
   }
 
+  const settings = loadSettingsSync()
   let registered = 0
   for (const entry of entries.sort()) {
     const dir = join(root, entry)
@@ -78,13 +115,18 @@ export function apply(ctx: PluginContext): void {
       continue
     }
     const { meta, body } = parseFrontmatter(raw)
+    const owner = OWNER[entry]
+    if (owner !== undefined && !isModuleEnabled(owner, settings)) {
+      logLine('skills', `skipping ${entry}: module ${owner} is disabled`)
+      continue
+    }
     const skillName = (meta.name ?? entry).trim()
     const description = (meta.description ?? '').trim()
     if (skillName.length === 0 || description.length === 0) {
       logLine('skills', `skipping ${entry}: missing name or description`)
       continue
     }
-    const modelInvocable = !/^(true|yes|1)$/i.test((meta['disable-model-invocation'] ?? '').trim())
+    const modelInvocable = !USER_ONLY.has(entry) && !/^(true|yes|1)$/i.test((meta['disable-model-invocation'] ?? '').trim())
     const userInvocable = flag(meta['user-invocable'], true)
     const candidates = [skillName, `ceulen-${skillName}`]
     let ok = false

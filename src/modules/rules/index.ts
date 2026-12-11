@@ -18,7 +18,9 @@ export const inject = ['tools', 'commands', 'systemPrompt']
 export function droppedSticky(model: RuleModel): string[] {
   const block = model.block
   if (block === undefined) return []
-  return model.sticky.filter(rule => !block.includes(`### ${rule.name} (`)).map(rule => rule.name)
+  // A rule's heading is `### name` when every rule shares one file, `### name (path)` otherwise.
+  const headings = new Set(block.split('\n').filter(line => line.startsWith('### ')).map(line => line.slice(4).replace(/ \([^()]*\)$/, '')))
+  return model.sticky.filter(rule => !headings.has(rule.name)).map(rule => rule.name)
 }
 
 function statusText(model: RuleModel, cwd: string, mode: RuleGuardMode): string {
