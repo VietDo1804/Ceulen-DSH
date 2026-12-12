@@ -40,6 +40,8 @@ export interface PlanTask {
   readonly wave?: number
   /** What the task waits for from an earlier one, as written: `T1: generated client`. */
   readonly needs?: string
+  /** `routine` when the approved task row says `Routing: routine`; undefined otherwise. */
+  readonly routing?: 'routine'
 }
 
 /** One check of the plan's `## Acceptance`: what a tester gives a verdict on. */
@@ -82,11 +84,12 @@ const SCOPE_CHARS = 400
  */
 const paths = (text: string): string => text.replace(/`+/g, '').replace(/\s+/g, ' ').trim().slice(0, SCOPE_CHARS)
 type Field = 'title' | 'owner' | 'scope' | 'needs'
-const COLUMNS: readonly { key: Field | 'wave'; name: RegExp }[] = [
+const COLUMNS: readonly { key: Field | 'wave' | 'routing'; name: RegExp }[] = [
   { key: 'owner', name: /owner|role|assignee/i },
   { key: 'wave', name: /wave/i },
   { key: 'needs', name: /needs|depends|after|waits|blocked/i },
   { key: 'scope', name: /scope|files/i },
+  { key: 'routing', name: /^routing$/i },
   { key: 'title', name: /^(?:task|title|name|what|summary|description)$/i },
 ]
 
@@ -95,13 +98,75 @@ const NOTHING = /^(?:[-–—.]+|none|nothing|no|n\/a|không(?: có)?)$/i
 /** `after T1: the parser`, `needs T1 (generated client)` on a task's own line. */
 const WAITS = /\b(?:after|needs|waits for|depends on)[ \t:]+(T\d+\b[^|]*)/i
 
+/** One `Routing:` marker and the value written after it, to the next cell or segment. */
+const ROUTING = /^routing[ \t]*:[ \t]*routine$/i
+type Label = 'routine' | 'other'
+/**
+ * Work the pilot never labels routine: a new feature, UI, auth/security, data
+ * or migration, rollout — plus the Vietnamese words an approved plan uses for
+ * the same. A behavior-preserving refactor with a targeted check is not here:
+ * that is exactly what `routine` is for. Deliberately a denylist, not a model.
+ */
+const RISKY = /\b(?:feature|features|ui|ux|frontend|front-end|layout|stylesheet|css|component|screen|page|auth|authentication|authorization|login|log-in|sign-?in|oauth|jwt|password|credential|credentials|secret|secrets|security|permission|permissions|session|data|migration|migrations|migrate|schema|database|db|sql|deploy|deployment|roll[ -]?out|release|publish|upgrade)\b|tính năng|giao diện|xác thực|bảo mật|di trú|triển khai|phát hành|cơ sở dữ liệu/i
+
+/**
+ * Whether a task's own words describe mechanical work: no new feature, UI,
+ * auth/security, data/migration or rollout. The lead calls this on a brief as
+ * well, so a label is honoured only while the work still reads routine; an
+ * empty description is not safe, because nothing about it can be checked.
+ */
+export function routineSafe(text: string): boolean {
+  const said = text.replace(/[*_`]+/g, ' ').replace(/\s+/g, ' ').trim()
+  return said !== '' && !RISKY.test(said)
+}
+
+/** Line numbers inside a fenced code block: a plan shows examples there, not task rows. */
+const fencedLines = (lines: readonly string[]): Set<number> => {
+  const inside = new Set<number>()
+  let open: string | undefined
+  for (const [index, line] of lines.entries()) {
+    const fence = /^[ \t]*(`{3,}|~{3,})/.exec(line)?.[1]
+    if (open === undefined) {
+      if (fence !== undefined) {
+        open = fence[0]
+        inside.add(index)
+      }
+      continue
+    }
+    inside.add(index)
+    if (fence !== undefined && fence[0] === open) open = undefined
+  }
+  return inside
+}
+
+/** The `## Tasks` section, to the next heading of the same or a higher level. */
+const tasksSection = (lines: readonly string[]): { start: number; end: number } | undefined => {
+  const start = lines.findIndex(line => heading('Tasks').test(line))
+  if (start === -1) return undefined
+  const level = /^(#{1,6})/.exec(lines[start]!)?.[1]?.length ?? 1
+  const next = lines.findIndex((line, index) => index > start && (/^(#{1,6})/.exec(line)?.[1]?.length ?? 7) <= level)
+  return { start, end: next === -1 ? lines.length : next }
+}
+
 /**
  * What the plan says per task. A table is read by its header (the mode asks
  * for id, owner, write scope, check, wave); any other line that opens with a
  * task id gives the rest of the line as the title. The first reading of an id
  * that has a field wins, so a `### T1 — title` heading can fill in a table row.
+ *
+ * `Routing: routine` is read only on an actual task row under `## Tasks`: not
+ * in prose elsewhere, not in a fenced example, not as a denial or a question,
+ * not twice with two answers, and not on work whose own words name a new
+ * feature, UI, auth/security, data/migration or rollout. A markdown without
+ * the plan's headings is a fragment and is read whole, as callers pass them.
  */
 export function planTasks(markdown: string, ids: readonly string[]): PlanTask[] {
+  const lines = markdown.split('\n')
+  const fenced = fencedLines(lines)
+  const visible = lines.map((line, i) => fenced.has(i) ? '' : line)
+  const section = tasksSection(visible)
+  const planLike = visible.some(line => /^#{1,2}\s/.test(line)) || section !== undefined
+  const uniqueSection = visible.filter(line => heading('Tasks').test(line)).length <= 1
   const found = new Map<string, { title?: string; owner?: string; scope?: string; wave?: number; needs?: string }>()
   const put = (id: string, key: Field, value: string | undefined): void => {
     const row = found.get(id) ?? {}
@@ -115,8 +180,15 @@ export function planTasks(markdown: string, ids: readonly string[]): PlanTask[] 
     if (row.wave === undefined && Number.isInteger(value) && value > 0) row.wave = value
     found.set(id, row)
   }
-  let columns: Map<number, Field | 'wave'> | undefined
-  for (const line of markdown.split('\n')) {
+  const labels = new Map<string, Label>()
+  const mark = (id: string, affirmative: boolean, line: string): void => {
+    // A second task row is ambiguous even if one of its labels is blank.
+    labels.set(id, !labels.has(id) && affirmative && routineSafe(line) ? 'routine' : 'other')
+  }
+  let columns: Map<number, Field | 'wave' | 'routing'> | undefined
+  // Examples cannot supply an owner or scope ahead of the real task row.
+  for (const [index, line] of visible.entries()) {
+    const here = uniqueSection && !line.trimStart().startsWith('>') && !fenced.has(index) && (!planLike || (section !== undefined && index > section.start && index < section.end))
     if (!line.trim().startsWith('|')) {
       columns = undefined
       // `T1 · worker · src/a/** · npm test · wave 1`: the mode's columns on one line.
@@ -127,6 +199,10 @@ export function planTasks(markdown: string, ids: readonly string[]): PlanTask[] 
         put(dotted[1]!, 'scope', parts[1] === undefined ? undefined : paths(dotted[2]!.split('·')[1]!))
         wave(dotted[1]!, parts.find(part => /\bwave\b/i.test(part)))
         put(dotted[1]!, 'needs', parts.map(part => WAITS.exec(part)?.[1]?.trim()).find(part => part !== undefined))
+        if (here) {
+          const labels = dotted[2]!.split('·').filter(part => /\brouting\b/i.test(part))
+          mark(dotted[1]!, labels.length === 1 && ROUTING.test(labels[0]!.trim()), line)
+        }
         continue
       }
       // `T1: title`, `**T1 — title** (files)`, `### T2 (wave 1) - title`; a sentence that only starts with an id is not a title.
@@ -138,6 +214,7 @@ export function planTasks(markdown: string, ids: readonly string[]): PlanTask[] 
       wave(match[2]!, /\bwave\s*(\d+)/i.exec(`${match[3] ?? ''} ${rest}`)?.[1])
       const waits = WAITS.exec(match[3]?.slice(1, -1) ?? '')?.[1] ?? WAITS.exec(match[4]!)?.[1]
       put(match[2]!, 'needs', waits === undefined ? undefined : plain(waits))
+      if (here) mark(match[2]!, /\(routing:\s*routine\)\s*$/i.test(line) && !/\b(?:not|never|avoid|no)\b/i.test(line), line)
       continue
     }
     const cells = cellsOf(line)
@@ -147,20 +224,32 @@ export function planTasks(markdown: string, ids: readonly string[]): PlanTask[] 
     if (id === undefined) {
       // A header row: remember which column holds what.
       columns = new Map()
+      const uniqueRouting = cells.filter(cell => /^routing$/i.test(cell)).length === 1
       for (const [index, cell] of cells.entries()) {
         // The first column is the id, whatever its heading says.
         if (index === 0) continue
         const column = COLUMNS.find(entry => entry.name.test(cell))
+        if (column?.key === 'routing' && !uniqueRouting) continue
         if (column !== undefined && ![...columns.values()].includes(column.key)) columns.set(index, column.key)
       }
       continue
     }
-    for (const [index, key] of columns ?? []) {
-      if (key === 'wave') wave(id, cells[index])
-      else put(id, key, key === 'scope' && written[index] !== undefined ? paths(written[index]!) : cells[index])
+    let routine = false
+    for (const [column, key] of columns ?? []) {
+      if (key === 'wave') wave(id, cells[column])
+      else if (key === 'routing') routine = /^routine$/i.test(written[column]?.trim() ?? '')
+      else put(id, key, key === 'scope' && written[column] !== undefined ? paths(written[column]!) : cells[column])
     }
+    if (here) mark(id, routine && !/\brouting\s*:/i.test(line), line)
   }
-  return ids.map(id => ({ id, ...found.get(id) }))
+  return ids.map(id => {
+    const row = found.get(id) ?? {}
+    const described = `${row.title ?? ''} ${row.scope ?? ''}`.trim()
+    // A row that describes no work cannot show its label is unsafe; the approved
+    // label stands, as it does for any fragment without title or scope.
+    const routine = labels.get(id) === 'routine' && (described === '' || routineSafe(described))
+    return { id, ...row, ...(routine ? { routing: 'routine' as const } : {}) }
+  })
 }
 
 /** The role a task's owner cell names: the cell is a role, often with its route after it. */

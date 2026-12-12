@@ -10,7 +10,9 @@
 import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { ceulenHome } from '../../core/paths.js'
-import { agentName, childState, reportOf, taskOf, teamProblems, unreviewed, type TeamLimits, type TeamSnapshot, type TeamState } from './team.js'
+import { agentName, childState, reportOf, routingSamples, taskOf, teamProblems, unreviewed, type TeamLimits, type TeamSnapshot, type TeamState } from './team.js'
+import type { RoutingHistory } from './routing-history.js'
+import { adaptiveSummary } from './adaptive.js'
 
 /** What the mode itself has to remember about a lead, beside the ledger. */
 export interface LeadRecord {
@@ -98,7 +100,7 @@ function table(rows: readonly (readonly string[])[]): string[] {
  * The board as text: who is on the team and what each is doing, every task
  * that was handed out and what became of it, what waits, and what is wrong.
  */
-export function boardText(state: TeamState, now: number, limits: TeamLimits): string {
+export function boardText(state: TeamState, now: number, limits: TeamLimits, history?: RoutingHistory): string {
   const lines: string[] = []
   const open = state.waves.find(wave => wave.settledAt === undefined)
   const plan = state.plan === undefined ? 'no plan yet' : `plan ${state.plan.path} (${state.plan.state})`
@@ -152,10 +154,26 @@ export function boardText(state: TeamState, now: number, limits: TeamLimits): st
       `waiting ${ago(now - item.queuedAt)} · ${item.reason === 'busy' ? 'its agent is busy' : item.reason === 'pool' ? 'no free agent slot' : `same files as ${item.behind ?? 'a running agent'}`}`,
     ])))
   }
+  lines.push(...routingLines(state, now, history))
   const problems = teamProblems(state, now, limits)
   if (problems.length > 0) {
     lines.push('Problems')
     for (const problem of problems) lines.push(`  ! ${problem.text}`)
   }
   return lines.join('\n')
+}
+
+/** Show the latest decision even on a cold start, when statistics are unavailable. */
+export function routingLines(state: TeamState, now: number, history?: RoutingHistory): string[] {
+  const runs = state.waves.flatMap(wave => wave.entries).reverse()
+  const last = runs.find(entry => entry.routing)?.routing
+  const worker = runs.find(entry => entry.routing?.fresh && state.children.get(entry.childId)?.role === 'worker')?.routing
+  if (!last || last.mode === 'off' || (last.mode === 'reuse' && (!worker || worker.mode === 'off'))) return []
+  const live = routingSamples(state)
+  const samples = (history?.samples(live) ?? live).filter(row => row.workspace === worker?.workspace && row.preset === worker?.preset)
+  const summary = adaptiveSummary(samples, 'worker', now)
+  return [
+    `Adaptive routing: ${last.mode} · ${last.fresh ? 'fresh' : 'reuse'} · default ${last.defaultRoute ?? 'unknown'} · selected ${last.route || 'parent'} · runtime ${last.verified ? last.actual : 'unknown'} · ${last.reason}`,
+    ...(summary ? summary.split('\n').map(line => `  ${line}`) : []),
+  ]
 }

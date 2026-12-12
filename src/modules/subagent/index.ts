@@ -18,7 +18,7 @@ import { agentRoute } from '../../core/route.js'
 import { steeredRouteName } from '../../core/variants.js'
 import { describeRoute, resolveRole, roleByName, roleNames, REVIEWER_SCHEMA, ROLES, type RoleDefinition } from './roles.js'
 import { contractBlock, parseTypedReply, type SchemaNode } from './schema.js'
-import { installOrchestrator, type Orchestration, type TeamCall } from './orchestrator.js'
+import { BeforeActivation, installOrchestrator, type Orchestration, type TeamCall } from './orchestrator.js'
 import { installNudges } from './nudge.js'
 import { HARD_READ_ONLY, installReadOnlyRoles, READ_ONLY_NOTE } from './readonly.js'
 import { runInHerdr, type HerdrPermission, type HerdrRoute } from './herdr.js'
@@ -288,28 +288,37 @@ function delegateTool(service: SubagentRuntimeLike, ctx: PluginContext, herdr: b
       const given = asSchema(input.schema)
       const schemaFor = (name: string): SchemaNode | undefined => given ?? (name === 'reviewer' ? REVIEWER_SCHEMA : undefined)
       /** Start a native child of `as` on a finished brief; `teamName` is its name in the lead's tree. */
-      const start = async (as: RoleDefinition, briefed: string, teamName?: string, ownCwd?: string): Promise<string> => {
-        const route = resolveRole(as.name, settings.subagent)
+      const start = async (as: RoleDefinition, briefed: string, teamName?: string, ownCwd?: string, override?: { provider: string; model: string; reasoningEffort?: string }, current = settings): Promise<string> => {
+        const route = resolveRole(as.name, current.subagent)
         if (route === undefined) throw new Error(`role ${as.name} is not configured`)
+        // Adaptive routing (orchestrator only): an allowlisted tuple replaces this role's route for one fresh child.
+        const effective = override === undefined ? route.route : { provider: override.provider, model: override.model, reasoningEffort: override.reasoningEffort }
+        const effectiveThinking = override?.reasoningEffort ?? route.thinking
         const childCwd = ownCwd ?? (typeof input.cwd === 'string' && input.cwd.trim().length > 0 ? input.cwd.trim() : undefined)
-        const request: Record<string, unknown> = {
-          prompt: [{ type: 'text', text: composePrompt(as, briefed, inheritedPolicy(settings, cwdOf(exec), route.route === undefined ? agentRoute(agent) : `${route.route.provider}/${route.route.model}`, resolve(cwdOf(exec), childCwd ?? '')), schemaFor(as.name)) }],
-          parent: agent,
-          signal: exec.signal,
-        }
-        const preset = settings.subagent.presets[as.name]
-        if (preset !== undefined) request.agentPreset = preset
-        if (childCwd !== undefined) request.cwd = childCwd
-        const maxDepth = typeof service.resolveMaxDepth === 'function' ? service.resolveMaxDepth() : undefined
-        if (maxDepth !== undefined) request.maxDepth = maxDepth
-        if (route.route !== undefined) {
-          request.agentOptions = {
-            provider: route.route.provider,
-            model: route.route.model,
-            reasoningEffort: route.thinking,
+        let request: Record<string, unknown>
+        try {
+          request = {
+            prompt: [{ type: 'text', text: composePrompt(as, briefed, inheritedPolicy(current, cwdOf(exec), effective === undefined ? agentRoute(agent) : `${effective.provider}/${effective.model}`, resolve(cwdOf(exec), childCwd ?? '')), schemaFor(as.name)) }],
+            parent: agent,
+            signal: exec.signal,
           }
+          const preset = current.subagent.presets[as.name]
+          if (preset !== undefined) request.agentPreset = preset
+          if (childCwd !== undefined) request.cwd = childCwd
+          const maxDepth = typeof service.resolveMaxDepth === 'function' ? service.resolveMaxDepth() : undefined
+          if (maxDepth !== undefined) request.maxDepth = maxDepth
+          if (effective !== undefined) {
+            request.agentOptions = {
+              provider: effective.provider,
+              model: effective.model,
+              reasoningEffort: effectiveThinking,
+            }
+          }
+          if (teamName !== undefined) request.name = teamName
+        } catch (error) {
+          if (override && !exec.signal.aborted) throw new BeforeActivation('could not prepare alternative', { cause: error })
+          throw error
         }
-        if (teamName !== undefined) request.name = teamName
 
         // DSH 0.2.2-rc.5 reads prompt, parent and the rest from the spec itself;
         // earlier cores read them from `request`. Sent only as `request`, every
@@ -324,7 +333,7 @@ function delegateTool(service: SubagentRuntimeLike, ctx: PluginContext, herdr: b
           delivery: 'parent',
         })
         const subagentId = String(activation.childId)
-        logLine('subagent', `started ${as.name} ${teamName === undefined ? '' : `${teamName} `}${subagentId} via ${describeRoute(route)}`)
+        logLine('subagent', `started ${as.name} ${teamName === undefined ? '' : `${teamName} `}${subagentId} via ${effective === undefined ? describeRoute(route) : `${effective.provider}/${effective.model}:${effectiveThinking}`}`)
         return subagentId
       }
 
@@ -341,7 +350,8 @@ function delegateTool(service: SubagentRuntimeLike, ctx: PluginContext, herdr: b
           ...(input.priority === 'high' || input.priority === 'low' || input.priority === 'normal' ? { priority: input.priority } : {}),
           ...(input.isolate === true ? { isolate: true } : {}),
           typed: name => schemaFor(name) !== undefined,
-          start: (name, teamName, briefed, ownCwd) => start(roleByName(name) ?? role, briefed, teamName, ownCwd),
+          customCwd: typeof input.cwd === 'string' && input.cwd.trim() !== '',
+          start: (name, teamName, briefed, ownCwd, routeOverride, current) => start(roleByName(name) ?? role, briefed, teamName, ownCwd, routeOverride, current),
         }
         if (call.isolate === true && typeof input.cwd === 'string' && input.cwd.trim().length > 0) throw new Error('`isolate` and `cwd` cannot be combined: the copy takes the place of your working directory.')
         return orchestration.dispatch(agent, call, exec)

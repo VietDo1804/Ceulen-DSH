@@ -48,18 +48,22 @@ import { loadSettingsSync } from '../../core/settings.js'
 import { openSnapshotRepo, snapshotTree, treeChanges, type SnapshotRepo } from '../../core/git-snapshot.js'
 import { agentRoute } from '../../core/route.js'
 import { EDITING, editedPaths } from './nudge.js'
-import { agentName, baseTask, briefTasks, childState, currentRun, findChild, isFollowUp, parseBrief, runningEntries, taskOf, team, teamProblems, type CheckpointRow, type Priority, type TeamChild, type TeamLimits, type TeamState } from './team.js'
-import { checkFindings, firm, outside, parseScope, reportFindings, scopeLines, scopesOverlap, treeNotice, UI_SCOPE, uiFiles, uiFindings, unreported, type ScopeRule } from './scope.js'
-import { boardText, contextShare, dropBoard, loadBoard, pruneBoards, saveBoard, type LeadRecord } from './board.js'
+import { agentName, baseTask, briefTasks, childState, currentRun, findChild, isFollowUp, parseBrief, routingSamples, runningEntries, taskOf, team, teamProblems, type CheckpointRow, type Priority, type TeamChild, type TeamLimits, type TeamRouting, type TeamState } from './team.js'
+import { FLASH_LEAD, flashBrief } from './flash-brief.js'
+import { chooseRoute, parseTuple } from './adaptive.js'
+import { RoutingHistory, runKey } from './routing-history.js'
+import { describeRoute, resolveRole, type RoleRoute } from './roles.js'
+import { checkFindings, firm, inScope, outside, parseScope, reportFindings, scopeLines, scopesOverlap, treeNotice, UI_SCOPE, uiFiles, uiFindings, unreported, type ScopeRule } from './scope.js'
+import { routingLines, boardText, contextShare, dropBoard, loadBoard, pruneBoards, saveBoard, type LeadRecord } from './board.js'
 import type { TodoItem } from '../todoview/index.js'
 import { createCopy, dropCopy, mergeCopy, refreshCopy, toProject, type TeamCopy } from './isolate.js'
-import { DATED_PLAN, PLAN_FILE, PLAN_SHAPE, ownerRole, planDate, planShape, readPlan, shapeLine, unexplainedWaits, waitsText, type LeadPlan, type PlanCriterion, type PlanTask } from './leadplan.js'
+import { DATED_PLAN, PLAN_FILE, PLAN_SHAPE, routineSafe, ownerRole, planDate, planShape, readPlan, shapeLine, unexplainedWaits, waitsText, type LeadPlan, type PlanCriterion, type PlanTask } from './leadplan.js'
 import { acceptFindings, acceptRules, assigned, briefCriteria } from './acceptance.js'
 import { reworks, splitText, splitViews } from './plancheck.js'
 import { planAdviser } from '../advisor/plan-review.js'
 
 /** The lead models this mode targets; a lead on any other route is told so when it turns the mode on. */
-const TUNED_LEADS = ['gpt-6.2-astra', 'gpt-6.2-sol']
+const TUNED_LEADS = ['gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6.3-astra']
 
 const INSTRUCTIONS = `ORCHESTRATOR MODE ACTIVE
 The user chose team-lead mode. You lead a team of subagents: you plan, brief, dispatch, review and advise. Execution is theirs, not yours. What you produce is the plan, the briefs, the review decisions and the integrated result.
@@ -69,7 +73,8 @@ Team: \`delegate\` roles on their configured routes: scout (recon), planner (des
 
 Loop
 1. Orient. A request to change what this team has already built is a follow-up, not a new run: see "The user stays in the loop", and write no plan for it. Otherwise read only enough to plan: a few targeted reads, or scouts in parallel for an unfamiliar area. Ask a scout for what your plan will pin (expected test lines, signatures, format strings, config values), quoted verbatim with path:line, so that you can plan from its report; a summary you have to re-read saves nothing. Never read what a child is already reading or has just reported. Do not guess what the user meant: what reading can settle, settle by reading; a choice only the user can make, or a request you can read two ways, is a question. Ask it with \`ask_user_question\` before you plan, with your recommendation. When the user names where they expect the result (a URL, a running service, a file they open), getting it there is part of the task; what stands in the way (sudo, credentials, a production database) is a question to the user before you plan, not an out-of-scope line you choose yourself.
-2. Plan. Write the plan to .dsh/plans/<today>-<task>.md (the day it is written comes first, so the user can tell later when a plan is from; a new plan file without a date is refused), as detailed as a \`/plan\` plan: decision-complete, so that a child can carry out its task without making a design decision. Required headings: \`# <title>\`; \`## Goal\` (the outcome and its success criteria); \`## Scope\` (what changes, by subsystem, with API, schema and data-flow changes, edge cases and failure modes; and what is out of scope); \`## Tasks\` (one row per task: id T1, T2, …, owner role, write scope, the check that proves it done, its wave, and under \`Needs\` what it waits for from an earlier task, or "—"); \`## Acceptance\` (the checks for the whole result, one per line with an id A1, A2, …: what the user can observe and how it is checked; a task that changes what the user sees has the stylesheet in its write scope when it adds a kind of control the page does not style yet, and a later tester task looks at it, see step 6); \`## Delivery\` (first line \`Live: <where the user will see the result when the run ends>\` or \`Not live: <what is left, and who does it>\`, then the steps that get it there; the review card shows that line); \`## Assumptions\` (everything you inferred and did not ask, or "none").
+   For a muse-ember-1.1-free scout, keep the brief short: ask the specific question, name the likely files and request the exact path:line evidence. Stop at the answer or report where it was not found. Do not send worker implementation checkpoints.
+2. Plan. Write the plan to .dsh/plans/<today>-<task>.md (the day it is written comes first, so the user can tell later when a plan is from; a new plan file without a date is refused), as detailed as a \`/plan\` plan: decision-complete, so that a child can carry out its task without making a design decision. Required headings: \`# <title>\`; \`## Goal\` (the outcome and its success criteria); \`## Scope\` (what changes, by subsystem, with API, schema and data-flow changes, edge cases and failure modes; and what is out of scope); \`## Tasks\` (one row per task: id T1, T2, …, owner role, write scope, the check that proves it done, its wave, and under \`Needs\` what it waits for from an earlier task, or "—"; a \`Routing\` column may say \`routine\` only for a mechanical worker task with objectively checkable acceptance (no new feature, UI, auth/security, data/migration or rollout), which lets the harness consider a proven allowlisted route for it); \`## Acceptance\` (the checks for the whole result, one per line with an id A1, A2, …: what the user can observe and how it is checked; a task that changes what the user sees has the stylesheet in its write scope when it adds a kind of control the page does not style yet, and a later tester task looks at it, see step 6); \`## Delivery\` (first line \`Live: <where the user will see the result when the run ends>\` or \`Not live: <what is left, and who does it>\`, then the steps that get it there; the review card shows that line); \`## Assumptions\` (everything you inferred and did not ask, or "none").
    Waves decide how long the run takes: plan them so that work runs side by side. A task goes to a later wave only when it needs another task's product to do its own work (generated code, an applied migration, data it reads); its \`Needs\` cell names that product (\`T1: generated client\`), and a later-wave worker row that names none is refused. Tasks that only meet at an interface (an API shape, a schema, a type, a file format: backend and frontend, service and client) share a wave. One view is one task: the markup, styles and behaviour of a page, screen or component go to one worker, which builds them together on the running page and looks at what it made. Do not split them to gain a wave (the worker that writes the styles would never see the page); a plan that does is sent back. Pin each such interface under a \`## Contract points\` heading: C1, C2, …, each with the exact names, types and status codes, one example, the task that provides it and the tasks that consume it. Give each side a check that runs without the other (against the example or a stub); the join is the check of a later test task. When several tasks need one small thing first (a schema, shared types, a generated client), make it its own small task in wave 1, not a part of a large one. The user approves the contract points with the plan.
    Then submit it: mirror the tasks on the board with \`todo_write\`, one row per task starting with its id (a row has only content and status), every worker and tester row \`pending\`: nothing starts before the approval. The harness turns a row \`in_progress\` when you dispatch its task and adds a row for a follow-up, so after this you call \`todo_write\` only to record a decision (a row \`completed\` is your acceptance), in the same step as your next dispatch or just before your report: never as a step of its own to say that something started. That call puts the plan in front of the user on the review card, so do not ask "shall I proceed" yourself, and write no brief and no contract before it has gone through. When an advisor is configured it reads the plan before the user does. Feedback from either comes back as the tool's error: for the advisor's points, fix the plan or answer a point that does not apply in one line under a \`## Advisor review\` heading in the plan; for the user's, revise the plan. Then call \`todo_write\` again. A contract write, a worker or tester dispatch, or a message to a child on a plan the user has not approved runs the same review. Progress belongs on the board, not in the plan file: every edit of an approved plan is a change the user is asked to approve.
 3. Contract. When two or more tasks must fit together (shared types, API shapes, file formats, naming, units), pin that interface before dispatch: load the \`contract-first\` skill and write contracts/<task>/contract.md from the plan's contract points. It may add detail; it changes nothing the user approved, and a contract point that has to change is a plan change. You own that file; children read it.
@@ -247,6 +252,7 @@ export function adviceBlock(advice: Advice): string {
 const CONTRACT_FILE = /(?:^|\/)contracts\/[^/]+\/contract\.md$/
 
 interface Lead {
+  history?: RoutingHistory
   readonly agent: AgentLike
   /** Hands-on calls refused once; the same call again is a declared takeover. */
   readonly refused: Set<string>
@@ -290,7 +296,11 @@ interface LoadedPlan {
 }
 
 /** One `delegate` call in the mode, as the tool read it. */
+/** Only local request preparation, never a rejection from the native service. */
+export class BeforeActivation extends Error {}
+
 export interface TeamCall {
+  readonly customCwd?: boolean
   /** The role asked for; an existing agent keeps its own. */
   readonly role: string
   readonly task: string
@@ -306,7 +316,7 @@ export interface TeamCall {
   /** The role's reply is one JSON object (a schema was passed, or the role has a default one). */
   typed(role: string): boolean
   /** Start a new agent of `role` under `name` on the finished brief, in `cwd` when given; resolves to its session id. */
-  start(role: string, name: string, briefed: string, cwd?: string): Promise<string>
+  start(role: string, name: string, briefed: string, cwd?: string, route?: RoleRoute, settings?: ReturnType<typeof loadSettingsSync>): Promise<string>
 }
 
 /** What became of a `delegate` call in the mode. */
@@ -463,6 +473,12 @@ export function startedEarly(todos: unknown, rows: readonly PlanTask[]): string[
   return [...started]
 }
 
+/** V1 recognizes a single unambiguous test command, not arbitrary shell prose. */
+function objectiveCommand(acceptance: string): string | undefined {
+  const match = /^`?((?:(?:npm|pnpm|yarn|bun) (?:run )?(?:test|check|lint|typecheck)|(?:npx )?(?:vitest run|jest|pytest)|go test|cargo test|python -m pytest|node --test)(?: [\w./:@=-]+)*?)`?(?: (?:passes|passed|pass|succeeds|exits? 0))?\.?$/i.exec(acceptance.trim())
+  return match?.[1]
+}
+
 function toolInput(raw: unknown): Record<string, unknown> | undefined {
   try {
     const parsed = typeof raw === 'string' ? JSON.parse(raw) as unknown : raw
@@ -495,9 +511,9 @@ export const teamHeader = (task: string | undefined, kind: string, from: 'lead' 
 const WATCH_MS = 30_000
 
 /** DSH has no free slot for another running agent. */
-const poolFull = (error: unknown): boolean => (error as { code?: unknown } | undefined)?.code === 'ACTIVATION_LIMIT_REACHED' || /subagent limit reached/i.test(errorMessage(error))
+const poolFull = (error: unknown): boolean => (error as { code?: unknown } | undefined)?.code === 'ACTIVATION_LIMIT_REACHED'
 
-const nameTaken = (error: unknown): boolean => (error as { code?: unknown } | undefined)?.code === 'DUPLICATE_AGENT_NAME' || /already used by another subagent/i.test(errorMessage(error))
+const nameTaken = (error: unknown): boolean => (error as { code?: unknown } | undefined)?.code === 'DUPLICATE_AGENT_NAME'
 
 /** A brief on its way to an agent: delivered now, or kept until it can be. */
 interface Work {
@@ -518,6 +534,9 @@ interface Work {
   readonly start: TeamCall['start']
   /** A queued start is under way. */
   starting?: boolean
+  readonly approval?: string
+  readonly customCwd?: boolean
+  queuedAt?: number
 }
 
 /** What a brief says in one line, for a notice or a tool result. */
@@ -617,6 +636,8 @@ export function installOrchestrator(ctx: PluginContext, options: OrchestratorOpt
     const lead = leads.get(id)
     const snapshot = team.snapshot(id)
     if (lead === undefined || snapshot === undefined) return
+    const state = team.get(id)
+    if (state && lead.history) lead.history.save(routingSamples(state))
     try {
       saveBoard(id, { version: 1, savedAt: Date.now(), team: snapshot, lead: record(lead) })
     } catch (error) {
@@ -653,7 +674,15 @@ export function installOrchestrator(ctx: PluginContext, options: OrchestratorOpt
     }
   }
   // A child can end before `startActivation` hands its id back.
-  const endedEarly = new Map<string, string>()
+  type EndInfo = { id?: unknown; stopReason?: unknown; lastAssistantMessage?: unknown }
+  const endedEarly = new Map<string, EndInfo>()
+  const earlyEvents = new Map<string, Array<() => void>>()
+  const buffer = (id: string, replay: () => void): void => {
+    if (!starting.size || (earlyEvents.size >= 64 && !earlyEvents.has(id))) return
+    const events = earlyEvents.get(id) ?? []
+    if (events.length < 128) events.push(replay)
+    earlyEvents.set(id, events)
+  }
   // The transport failure that ended a child's last turn, by child id.
   const cut = new Map<string, string>()
   // How often each child was resumed after such a failure.
@@ -978,34 +1007,104 @@ export function installOrchestrator(ctx: PluginContext, options: OrchestratorOpt
       logLine('subagent', `orchestrator copy for ${work.name}: ${copy.root}`)
     }
     const briefed = copy === undefined ? work.briefed : `${work.briefed}\n\n---\n\n${copyNote(copy, leads.get(work.leadId)?.agent.session?.header?.cwd ?? copy.origin)}`
-    for (let attempt = 0; ; attempt++) {
-      try {
-        const childId = await work.start(work.role, work.name, briefed, copy?.cwd)
+    // Capture one dispatch-time settings snapshot for both selection and request construction.
+    let started = false
+    try {
+      const lead = leads.get(work.leadId)
+      if (!lead || team.get(work.leadId) !== state) throw new Error('orchestrator mode is off')
+      if (work.approval && (work.approval !== lead.approved || !approvedOnDisk(lead))) throw new Error('Plan changed before activation; approve it and dispatch again.')
+      const settings = loadSettingsSync()
+      const adaptive = settings.subagent.team.adaptive
+      const resolution = resolveRole(work.role, settings.subagent)
+      const defaultRoute = resolution?.route ? describeRoute(resolution) : undefined
+      const header = lead.agent.session.header as { cwd?: string; agentPreset?: string } | undefined
+      const preset = settings.subagent.presets[work.role] ?? header?.agentPreset
+      const tasks = briefTasks(work.task)
+      const approved = work.approval && lead.approvedText ? readPlan(lead.approvedText) : undefined
+      const row = approved?.rows.find(row => row.id === tasks[0])
+      const allowedScope = row?.scope && parseScope(`Scope: ${row.scope}`)
+      const check = objectiveCommand(parseBrief(work.task).acceptance ?? '')
+      const eligible = work.role === 'worker' && !work.customCwd && tasks.length === 1 && !isFollowUp(tasks[0]!) &&
+        approved !== undefined && approved.hash === work.approval && row?.routing === 'routine' && ownerRole(row) === 'worker' &&
+        !!work.scope?.allow.length && !!allowedScope && !allowedScope.readOnly && outside(work.scope, allowedScope, header?.cwd).length === 0 &&
+        routineSafe(work.task) && !UI_SCOPE.test(work.task) && (work.task.match(/\bT\d+(?:\.f\d+)?\b/gi)?.length === 1) &&
+        !!check && approved.criteria.some(c => objectiveCommand(c.text) === check) &&
+        !state.waves.some(wave => wave.plan === state.planRound && wave.entries.some(entry => taskOf(state, entry)?.split(' ').includes(tasks[0]!)))
+      if (adaptive.mode !== 'off' && !lead.history && header?.cwd) {
+        try { lead.history = new RoutingHistory(header.cwd, work.leadId) } catch { /* Unknown workspace: default. */ }
+      }
+      const history = lead.history
+      const workspace = history?.workspace
+      const choice = chooseRoute({
+        mode: adaptive.mode, allow: adaptive.allow.worker, defaultRoute, preset, workspace,
+        samples: eligible && adaptive.mode !== 'off' ? history?.samples(routingSamples(state)) ?? [] : [],
+        role: work.role, eligible,
+      })
+      let alternative = choice.chosen
+      let retried = false
+      for (let attempt = 0; ; attempt++) {
+        const at = Date.now()
+        // Validate before entering the activation catch: a bad brief is not a provider failure.
+        const route = alternative?.route ?? defaultRoute ?? agentRoute(lead.agent)
+        const delivery = flashBrief(work.role, route, work.task, briefed, approved, header?.cwd)
+        let childId: string
+        try {
+          const override = alternative && { provider: alternative.provider, model: alternative.model, reasoningEffort: alternative.effort }
+          childId = await work.start(work.role, work.name, delivery, copy?.cwd, override, settings)
+          started = true
+        } catch (error) {
+          if (!work.named && nameTaken(error) && attempt < 20) {
+            work.name = nameFor(state, work.role, undefined, attempt + 1)
+            continue
+          }
+          if (alternative && !poolFull(error) && !nameTaken(error)) {
+            state.failedStarts ??= []
+            state.failedStarts.push({ run: runKey(work.leadId, randomUUID(), at), workspace, preset, route: alternative.route,
+              role: work.role, startedAt: at, fresh: true, routine: true, evaluated: true, attemptedFailure: true, availabilityFail: true, failure: 'activation' })
+            if (state.failedStarts.length > 200) state.failedStarts.shift()
+            save(work.leadId)
+            if (error instanceof BeforeActivation) {
+              retried = true
+              alternative = undefined
+              continue
+            }
+            // A lost acknowledgement is not evidence that no child exists.
+            started = true
+          }
+          throw error
+        }
+        // Registration is deliberately outside the launch catch: never retry it as a new child.
+        const routing: TeamRouting = {
+          route: alternative?.route ?? defaultRoute ?? '', defaultRoute, mode: adaptive.mode, eligible, fresh: true, routine: eligible,
+          workspace, preset, verified: false, queueMs: work.queuedAt === undefined ? 0 : at - work.queuedAt,
+          pinned: adaptive.mode === 'observe' && settings.subagent.models[work.role] === defaultRoute,
+          reason: retried ? 'local preparation failed before activation; used default' : history?.unavailable ? 'history unavailable; used default' : choice.reason,
+        }
+        team.dispatch(work.leadId, childId, work.role, work.label, work.task, at, undefined, { name: work.name, copy, routing })
+        work.childId = childId
+        briefs.set(childId, delivery)
+        markStarted(work)
+        const buffered = earlyEvents.get(childId)
+        earlyEvents.delete(childId)
+        for (const replay of buffered ?? []) replay()
         const ended = endedEarly.get(childId)
         endedEarly.delete(childId)
-        team.dispatch(work.leadId, childId, work.role, work.label, work.task, Date.now(), ended, { name: work.name, ...(copy === undefined ? {} : { copy }) })
-        work.childId = childId
-        briefs.set(childId, briefed)
-        starting.delete(work)
-        markStarted(work)
-        if (ended !== undefined) checkpoint(work.leadId)
+        if (ended) finishChild(ended)
         return childId
-      } catch (error) {
-        if (!work.named && nameTaken(error) && attempt < 20) {
-          work.name = nameFor(state, work.role, undefined, attempt + 1)
-          continue
-        }
-        starting.delete(work)
+      }
+    } finally {
+      starting.delete(work)
+      if (!starting.size) earlyEvents.clear()
+      if (!started) {
         if (copy !== undefined) void dropCopy(copy.dir).catch(() => undefined)
-        // A brief that waited behind this start has nothing to wait for any more.
         setTimeout(() => drain(work.leadId), 0).unref?.()
-        throw error
       }
     }
   }
 
   const enqueue = (work: Work, reason: 'busy' | 'pool' | 'overlap', behind?: string): string => {
     const tag = taskTag(work.task)
+    work.queuedAt = Date.now()
     const queued = team.enqueue(work.leadId, {
       ...(work.childId === undefined ? {} : { childId: work.childId }), name: work.name, role: work.role, label: work.label,
       ...(tag === undefined ? {} : { task: tag }), priority: work.priority, queuedAt: Date.now(), reason, ...(behind === undefined ? {} : { behind }),
@@ -1350,7 +1449,7 @@ export function installOrchestrator(ctx: PluginContext, options: OrchestratorOpt
   const prompt = (): string => {
     const routes = routeLine()
     // The date is spelled out: a lead copies a name, it does not work one out. The text changes once a day.
-    const instructions = INSTRUCTIONS.replace('<today>', planDate())
+    const instructions = `${INSTRUCTIONS.replace('<today>', planDate())}\n\n${FLASH_LEAD}`
     return routes === '' ? instructions : `${instructions}\n\nRoutes\nEach role runs on this route right now: ${routes}. Say which routes a wave uses when you dispatch it; do not look them up again. The user changes a route in the Ceulen settings (\`subagent.models\`, \`subagent.thinking\`), and an edit applies to the next dispatch.`
   }
 
@@ -1403,6 +1502,7 @@ export function installOrchestrator(ctx: PluginContext, options: OrchestratorOpt
     leads.clear()
     team.reset()
     endedEarly.clear()
+    earlyEvents.clear()
     cut.clear()
     revived.clear()
     waiting.clear()
@@ -1464,12 +1564,23 @@ export function installOrchestrator(ctx: PluginContext, options: OrchestratorOpt
   ctx.on('subagent/start', (info: { id?: unknown } | undefined) => {
     team.resume(String(info?.id ?? ''), Date.now())
   })
-  ctx.on('subagent/end', (info: { id?: unknown; stopReason?: unknown; lastAssistantMessage?: unknown } | undefined) => {
+  const finishChild = (info: EndInfo | undefined): void => {
     const id = String(info?.id ?? '')
     const stop = typeof info?.stopReason === 'string' ? info.stopReason : 'ended'
+    if (!team.leadOfChild(id)) {
+      if (info && id && leads.size) {
+        if (endedEarly.size >= 64) endedEarly.delete(endedEarly.keys().next().value!)
+        endedEarly.set(id, info)
+      }
+      return
+    }
     const failure = stop === 'error' ? cut.get(id) : undefined
     cut.delete(id)
-    if (failure !== undefined && revive(id, failure)) return
+    if (failure !== undefined) {
+      const r = currentRun(team.leadOfChild(id)!, id)?.routing
+      if (r) r.failure = 'transport'
+      if (revive(id, failure)) return
+    }
     if (typeof info?.lastAssistantMessage === 'string') team.report(id, inProject(id, info.lastAssistantMessage))
     const now = Date.now()
     // Interrupted for another task: the run it was on is parked, and the new brief goes in.
@@ -1493,12 +1604,7 @@ export function installOrchestrator(ctx: PluginContext, options: OrchestratorOpt
       return
     }
     const state = team.settle(id, stop, now)
-    if (state === undefined) {
-      if (leads.size === 0 || id === '') return
-      if (endedEarly.size >= 64) endedEarly.clear()
-      endedEarly.set(id, stop)
-      return
-    }
+    if (!state) return
     const settled = state.children.get(id)
     if (settled?.copy !== undefined) {
       // Its work is in its copy: it goes into the project first, and the checkpoint says what the merge did.
@@ -1515,10 +1621,11 @@ export function installOrchestrator(ctx: PluginContext, options: OrchestratorOpt
     // What it was pulled off comes first, then what queued up behind it.
     if (!resumeParked(state.leadId, id)) drain(state.leadId)
     checkpoint(state.leadId)
-  })
+  }
+  ctx.on('subagent/end', finishChild)
 
   // The ledger's other feeds: the lead's board and turns, and each child's handoff report.
-  ctx.on('session/event', (session: { id?: unknown } | undefined, event: { type?: unknown; data?: unknown } | undefined) => {
+  const onEvent = (session: { id?: unknown; header?: { agentPreset?: string } } | undefined, event: { type?: unknown; data?: unknown; seq?: number } | undefined): void => {
     const id = session?.id === undefined ? undefined : String(session.id)
     const type = event?.type
     if (id === undefined || typeof type !== 'string') return
@@ -1536,10 +1643,42 @@ export function installOrchestrator(ctx: PluginContext, options: OrchestratorOpt
       return
     }
     const owner = team.leadOfChild(id)
-    if (owner === undefined) return
+    if (owner === undefined) {
+      if (['request/header', 'assistant/message', 'assistant/attempt', 'turn/end'].includes(type)) buffer(id, () => onEvent(session, event))
+      return
+    }
     const now = Date.now()
+    const child = owner.children.get(id)!
+    const entry = currentRun(owner, id)
+    const r = entry?.routing
+    const seq = event?.seq
+    const committed = typeof seq === 'number' && Number.isSafeInteger(seq) && seq >= 0
+    if (committed) {
+      if (child.lastRoutingSeq !== undefined && seq <= child.lastRoutingSeq) return
+      child.lastRoutingSeq = seq
+    }
+    if (r && entry?.state === 'running' && type === 'request/header') {
+      const header = asRecord(asRecord(data).header)
+      const config = asRecord(header.config)
+      const tuple = parseTuple(`${config.provider}/${config.model}:${config.reasoningEffort}`)
+      if (!committed || !tuple || asRecord(header.adapterDefaults).reasoningEffort === true || !session?.header?.agentPreset) {
+        r.verified = false
+        r.actual = undefined
+        r.partial = true
+      } else {
+        r.actual = tuple.route
+        if (r.actual !== r.route || session.header.agentPreset !== r.preset) r.mismatch = true
+        r.verified = false
+      }
+    }
+    if (type === 'assistant/attempt' && r) r.partial = true
     if (type === 'turn/end') {
       const failure = transportFailure(event?.data)
+      const reason = asRecord(asRecord(data).reason)
+      if (r && reason.kind === 'error') {
+        const detail = String(asRecord(reason.error).message ?? '')
+        r.failure = /429|rate[- ]?limit/i.test(detail) ? 'rate-limit' : /timed? ?out/i.test(detail) ? 'timeout' : failure ? 'transport' : 'error'
+      }
       if (failure === undefined) cut.delete(id)
       else cut.set(id, failure)
       return
@@ -1559,9 +1698,24 @@ export function installOrchestrator(ctx: PluginContext, options: OrchestratorOpt
     // always carry it (DSH 0.2.2-rc.5 delivers the final answer on its own
     // path), so it is read here, where every assistant message passes.
     if (type === 'assistant/message') {
-      const usage = (data.usage ?? data.message?.usage ?? {}) as { inputTokens?: unknown; cacheReadTokens?: unknown }
-      // DSH logs inputTokens without the cache reads.
-      team.activity(id, now, typeof usage.inputTokens === 'number' ? { context: usage.inputTokens + (typeof usage.cacheReadTokens === 'number' ? usage.cacheReadTokens : 0) } : {})
+      const usage = asRecord(data.usage ?? data.message?.usage)
+      const count = (n: unknown): number | undefined => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0 ? n : undefined
+      const inputTokens = count(usage.inputTokens)
+      const cacheReadTokens = count(usage.cacheReadTokens)
+      const outputTokens = count(usage.outputTokens)
+      if (r && entry?.state === 'running') {
+        const source = asRecord(asRecord(data.message).source)
+        const tuple = parseTuple(r.route)
+        if (source.kind !== 'model' || !tuple || source.provider !== tuple.provider || source.model !== tuple.model || !r.actual || !committed) r.mismatch = true
+        r.verified = !r.mismatch && !!r.actual && r.actual === r.route
+        if (asRecord(data).interrupted === true) r.interrupted = true
+        if (!committed || inputTokens === undefined || outputTokens === undefined || cacheReadTokens === undefined) r.partial = true
+      }
+      // rc.5 TokenUsage has no verified USD basis. Never infer it from cost or tokens.
+      team.activity(id, now, {
+        context: inputTokens === undefined ? undefined : inputTokens + (cacheReadTokens ?? 0),
+        ...(committed && entry?.state === 'running' ? { inputTokens, outputTokens, cacheReadTokens } : {}),
+      })
       team.acted(id)
       const text = assistantText(event?.data)
       if (text !== undefined && HANDOFF_LABEL.test(text)) team.report(id, inProject(id, text))
@@ -1575,7 +1729,8 @@ export function installOrchestrator(ctx: PluginContext, options: OrchestratorOpt
     if (called !== 'send_message') return
     const message = toolInput(data.arguments)?.message
     if (typeof message === 'string') team.report(id, inProject(id, message))
-  })
+  }
+  ctx.on('session/event', onEvent)
 
   /** Why a lead's message to an agent is refused: it must name its task, and that task must be the one the agent is on. */
   const messageRule = (state: TeamState, child: TeamChild, text: string): string | undefined => {
@@ -1787,6 +1942,40 @@ export function installOrchestrator(ctx: PluginContext, options: OrchestratorOpt
     }
   })
 
+  // Tool settlement supplies the command's actual exit code. A model's CHECKS line alone is not proof.
+  ctx.on('tools/post-execute', async (exec: ExecLike & { name?: string; arguments?: unknown }, result: { isError?: boolean; value?: unknown } | undefined, next: () => Promise<unknown>) => {
+    const decision = await next()
+    const id = sessionId(exec.agent)
+    const name = exec.name
+    if (!id || !name || (!['bash', 'codemode', 'run_code'].includes(name) && !EDITING.has(name))) return decision
+    const input = toolInput(exec.arguments)
+    if (!input) return decision
+    const value = asRecord(result?.value)
+    const record = (): void => {
+      const owner = team.leadOfChild(id)
+      if (!owner) return
+      const entry = currentRun(owner, id)
+      const r = entry?.routing
+      if (!r?.eligible || entry?.state !== 'running') return
+      // A later shell/program can write even when it exits nonzero. Require the
+      // matching foreground check to be the last potentially mutating operation.
+      r.checkPassed = false
+      if (name === 'bash' && asRecord(decision).kind === 'accept') {
+        const command = objectiveCommand(entry.brief?.acceptance ?? '')
+        if (command && input.command === command && !input.workdir && value.kind === 'foreground') {
+          r.checkPassed = result?.isError !== true && value.exitCode === 0 && !value.timedOut && !value.aborted && !value.signal
+          if (!r.checkPassed) r.checkFailed = true
+        }
+      } else if (EDITING.has(name) && !result?.isError) {
+        const scope = owner.children.get(id)?.scopeRule
+        if (scope && editedPaths(name, input).some(path => !inScope(relative(cwdOf(exec), resolve(cwdOf(exec), path)), scope))) r.scopeFailed = true
+      }
+    }
+    if (team.leadOfChild(id)) record()
+    else if (!leads.has(id)) buffer(id, record)
+    return decision
+  })
+
   // The lead's plan file, read once the write has run. `next()` in
   // `tools/pre-execute` only returns the decision, so a read there saw the file
   // as it was before the call: no plan after the first write, the old text
@@ -1854,7 +2043,7 @@ export function installOrchestrator(ctx: PluginContext, options: OrchestratorOpt
         done.push(`Removed ${item.id} (${item.task ?? item.label}) from the queue of ${item.name}.`)
         checkpoint(id)
       }
-      return [...done, boardText(state, Date.now(), limits())].join('\n\n')
+      return [...done, boardText(state, Date.now(), limits(), leads.get(state.leadId)?.history)].join('\n\n')
     },
   }))
 
@@ -1878,6 +2067,12 @@ export function installOrchestrator(ctx: PluginContext, options: OrchestratorOpt
           if (state.plan === undefined) lines.push('Plan: none yet (the lead writes it under .dsh/plans/; you approve it before anything is built)')
           else lines.push(`Plan: ${state.plan.path} · ${state.plan.state === 'approved' ? 'approved by you' : state.plan.state === 'review' ? 'waiting for your approval' : state.plan.state === 'advisor' ? 'with the advisor, then you' : 'draft, not approved'} · ${state.plan.tasks.join(' ') || 'no tasks'}`)
           if (state.contract !== undefined) lines.push(`Contract: ${state.contract}`)
+          {
+            let mode = 'off'
+            try { mode = loadSettingsSync().subagent.team.adaptive.mode } catch { /* keep off */ }
+            lines.push(`Adaptive routing: ${mode} (fresh routine workers only; default route otherwise)`)
+            lines.push(...routingLines(state, Date.now(), current?.history))
+          }
           for (const child of children) lines.push(`  ${child.name === undefined ? '' : `${child.name} · `}${child.role} · ${child.label} · ${childState(state, child.id)}${child.status === undefined || child.status === 'done' ? '' : ` · reported ${child.status}`}`)
           if (state.queue.length > 0) lines.push(`Queue: ${state.queue.map(item => `${item.id} ${item.name}${item.task === undefined ? '' : ` ${item.task}`}`).join(' · ')}`)
           for (const problem of teamProblems(state, Date.now(), limits())) lines.push(`  ! ${problem.text}`)
@@ -1916,6 +2111,7 @@ export function installOrchestrator(ctx: PluginContext, options: OrchestratorOpt
       const route = agentRoute(agent)
       if (action === 'reset') {
         // A clean board in the same session: the agents of the old one stay in DSH, the mode forgets them.
+        save(id)
         forget(team.get(id))
         leads.delete(id)
         team.close(id)
@@ -2069,8 +2265,11 @@ export function installOrchestrator(ctx: PluginContext, options: OrchestratorOpt
       }
       if (target !== undefined && call.role !== target.role) throw new Error(`${agentName(target)} is a ${target.role}; a ${call.role} task needs a ${call.role} agent. Leave \`agent\` out to start one, or pick one of: ${roster()}.`)
       const role = target?.role ?? call.role
-      const briefed = orchestration.brief(agent, call.task, call.typed(role), role)
+      const originalBrief = orchestration.brief(agent, call.task, call.typed(role), role)
       await orchestration.admit(agent, role, call.task, exec)
+      // Reuse follows the child's original route, not today's Worker setting.
+      const briefed = target === undefined ? originalBrief
+        : flashBrief(role, target.route || agentRoute(agent), call.task, originalBrief, lead.approvedText ? readPlan(lead.approvedText) : undefined, cwdOf(exec))
       const scope = parseScope(call.task)
       if (call.isolate === true) {
         if (target !== undefined && target.copy === undefined) throw new Error(`${agentName(target)} works in the project itself, and an agent stays where it started. Leave \`agent\` out to start a new agent with \`isolate: true\`.`)
@@ -2080,6 +2279,7 @@ export function installOrchestrator(ctx: PluginContext, options: OrchestratorOpt
       const apart = target === undefined ? call.isolate === true : target.copy !== undefined
       const work: Work = {
         leadId: id, role, label: call.label, task: call.task, briefed, priority: call.priority ?? 'normal', start: call.start,
+        approval: NEEDS_PLAN.has(role) ? lead.approved : undefined, customCwd: call.customCwd,
         ...(target === undefined && call.isolate === true ? { isolate: true } : {}),
         named: target === undefined && call.name !== undefined,
         name: target === undefined ? nameFor(state, role, call.name) : agentName(target),
@@ -2096,7 +2296,7 @@ export function installOrchestrator(ctx: PluginContext, options: OrchestratorOpt
             const messageId = randomUUID()
             team.sent(id, { id: messageId, childId: target.id, task: tag, kind: 'answer', text: call.label, at: Date.now() })
             try {
-              await options.resume(agent, target.id, `${teamHeader(tag, 'update', 'lead')}\nYour lead sent the brief for the task you are on again, updated. Where it differs from what you were told before, this one holds:\n\n${call.task}`)
+              await options.resume(agent, target.id, `${teamHeader(tag, 'update', 'lead')}\nYour lead sent the brief for the task you are on again, updated. Where it differs from what you were told before, this one holds:\n\n${briefed === originalBrief ? call.task : briefed}`)
             } catch (error) {
               team.unsent(id, messageId)
               throw error

@@ -337,6 +337,29 @@ How a run goes:
    contract points out in `contracts/<task>/contract.md` (the `contract-first`
    skill). A contract point that has to change is a plan change.
 6. **Dispatch.** It briefs the children and sends each wave in parallel.
+   For a `muse-ember-1.1-free` scout, keep the brief short: a question,
+   likely files and the `path:line` evidence needed. Stop at the answer or
+   report where it was not found. No worker checkpoints apply.
+
+   For a native `deepseek-v4.1-flash` worker in `/orchestrator`, the lead
+   sends **one** approved task or follow-up at a time. Use plain field lines,
+   with exact comma-separated files under the approved task scope (or
+   `read-only`), not a directory or glob. For example:
+
+   ```text
+   Plan: T1
+   Goal: Fix recipients() so duplicates do not consume the limit.
+   Scope: src/recipients.mjs
+   Expected: A, a, B with limit 2 yields A, B; limit 0 yields [].
+   Preserve: First spelling, order, auditRows and existing tests.
+   Acceptance: node --test test/recipients.test.mjs passes.
+   ```
+
+   Missing fields and out-of-plan paths are refused before dispatch. The
+   worker gets three self-checks: identify the smallest change, stay within
+   scope or report a blocker, then inspect the diff and run the final check.
+   These are instructions, not extra approval rounds or a filesystem sandbox.
+   The lead still verifies results at the wave checkpoint.
 7. **Checkpoint.** When a wave settles, it reads every report, then accepts,
    corrects or takes over. A task that changed what you see (markup,
    components, styles) is accepted only after a tester has looked at
@@ -450,6 +473,57 @@ seconds a step at `xhigh`, another about 13 at `medium`), and `medium` or
 `high` is enough for most runs. While the mode is on, the footer shows
 `Orchestrator`. Restarting the session turns it off; `/orchestrator on` in the
 same session brings the team board back.
+
+**Adaptive routing (optional, off by default).** A fresh worker on a task the
+approved plan marks `Routing: routine` (mechanical, objectively checkable
+work only) may start on an allowlisted `provider/model:effort` instead of the
+role's configured route — but only after that route has proved itself on the
+same kind of work in this workspace: at least 20 evaluated runs, at least 90%
+of recent runs evaluated, a first-pass rate of at least 95% no worse than the
+default's, and no quality or availability failure in its last five runs. Only
+then does it have to be at least 10% faster (p75, to acceptance), or 10%
+cheaper at comparable latency when the provider reports cost with at least
+90% coverage. Unknown cost is never treated as free, reused agents and
+follow-ups never switch, and only a local preparation failure before the
+native activation call can retry once on the default. An ambiguous error
+after submission never triggers a second activation. Configure it under `subagent.team.adaptive`:
+
+```json
+{ "subagent": { "team": { "adaptive": {
+  "mode": "observe",
+  "allow": { "worker": ["cheap/fast-worker:low"] }
+} } } }
+```
+
+`off` (the default) changes nothing; `observe` records what `auto` would
+pick without switching; `auto` switches within the allowlist only.
+`/orchestrator status` and `team_board` show the evidence and the last
+routing decision. Nothing here probes providers or spends calls to learn: a
+route earns its evidence from pinned runs you choose to make.
+
+Pilot evidence is limited to the newest 30 matching fresh attempts in 30
+days per route and preset. Both routes need 15 measured accepted tasks;
+active time includes attributed fixes, not queue or review waits. After a
+failure, collect five clean first passes by explicitly pinning the full
+`subagent.models.worker` tuple (including effort) in `observe`. Restore the
+baseline before comparing. Use a separate DSH home and workspace for fixtures.
+
+Use an explicit `Routing` column (`routine`) or a `· Routing: routine` field
+on the approved worker row. Give that row a concrete file scope. Include the
+same single test command (for example `npm test passes.`) in `## Acceptance`
+and the brief's `Acceptance:` line. The pilot recognizes a narrow set of
+commands; it requires a successful matching foreground `bash` result, a
+positive `CHECKS:` line, `STATUS: done`, and board acceptance. Missing proof
+is not a pass. The committed request must have an explicit effort and the
+response must match the provider/model and session preset. Missing preset
+identity disables switching. This checks the DSH route, not provider internals.
+
+Routing history uses atomic metadata-only snapshots under
+`$DSH_HOME/ceulen/routing/<workspace-hash>/`, up to 200 runs per session,
+reading at most 30 recent snapshots. It is separate from the normal team
+board. DSH 0.2.2-rc.5 has no verified USD field in `TokenUsage`: cost is
+unknown and cannot justify switching on this runtime. No measured speed or
+cost benefit has been established for production workloads.
 
 #### Agent team
 

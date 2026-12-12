@@ -156,6 +156,11 @@ export interface CeulenSettings {
       longCalls: number
       /** Ignored paths linked into an agent's own copy of the project (`isolate`), relative to the repository top. */
       copyLinks: string[]
+      /** Adaptive routing for fresh orchestrator workers on routine tasks. Absent/`off` keeps today's fixed routes. */
+      adaptive: {
+        mode: 'off' | 'observe' | 'auto'
+        allow: { worker: string[] }
+      }
     }
     /** Delegation notices for lead routes matching `models` (substring of provider/model; `*` = all; [] = off). */
     nudge: {
@@ -262,7 +267,7 @@ export function defaultSettings(): CeulenSettings {
     rtk: { enabled: true },
     steering: { models: ['deepseek-v4.1-flash', 'deepseek-flash'], bashLookups: 'redirect', cold: [], coldModels: [] },
     // ponytail: `*` = inherit the parent route, so a fresh install assumes no provider.
-    subagent: { roles: { fast: ['*'], coder: ['*'], smart: ['*'] }, models: {}, thinking: {}, presets: {}, team: { compactAt: 0.5, stallMinutes: 6, deliverSeconds: 120, longCalls: 40, copyLinks: ['node_modules'] }, nudge: { models: ['deepseek-v4.1-flash', 'deepseek-flash'], discoveryAfter: 10, reviewAfterFiles: 3, reconMinContext: 60_000 } },
+    subagent: { roles: { fast: ['*'], coder: ['*'], smart: ['*'] }, models: {}, thinking: {}, presets: {}, team: { compactAt: 0.5, stallMinutes: 6, deliverSeconds: 120, longCalls: 40, copyLinks: ['node_modules'], adaptive: { mode: 'off', allow: { worker: [] } } }, nudge: { models: ['deepseek-v4.1-flash', 'deepseek-flash'], discoveryAfter: 10, reviewAfterFiles: 3, reconMinContext: 60_000 } },
     // The three phases inherit the client's model until a route is configured.
     plan: { brainstorm: '', model: '', implement: '', fallbacks: [], implementFallbacks: [] },
     usage: { enabled: true, showStatus: true, intervalMinutes: 5, providers: [] },
@@ -323,6 +328,20 @@ export function dedupeRoutes(routes: readonly string[]): string[] {
     seen.add(base)
     return true
   })
+}
+
+/** A full adaptive allowlist entry: `provider/model:effort` — no alias, wildcard or implicit effort. */
+export function adaptiveRouteList(value: unknown): string[] {
+  const out: string[] = []
+  for (const entry of strArray(value)) {
+    const colon = entry.lastIndexOf(':')
+    if (colon <= 0) continue
+    const base = entry.slice(0, colon)
+    const effort = entry.slice(colon + 1)
+    if (!/^[\w.-]+\/[\w.-]+(?:\/[\w.-]+)*$/.test(base) || !(REASONING_EFFORTS as readonly string[]).includes(effort)) continue
+    if (!out.includes(entry)) out.push(entry)
+  }
+  return out
 }
 
 /** Role-function chain map: string (comma chain) or array -> trimmed non-empty entries. */
@@ -492,6 +511,10 @@ export function normalizeSettings(raw: unknown, env = true): CeulenSettings {
         longCalls: num(teamRaw.longCalls, base.subagent.team.longCalls, 0, 10_000),
         // A link is a name inside the project: nothing absolute, nothing that climbs out.
         copyLinks: Array.isArray(teamRaw.copyLinks) ? strArray(teamRaw.copyLinks).filter(name => !name.startsWith('/') && !name.split(/[\\/]/).includes('..')) : base.subagent.team.copyLinks,
+        adaptive: {
+          mode: oneOf(['off', 'observe', 'auto'] as const, isRecord(teamRaw.adaptive) ? teamRaw.adaptive.mode : undefined, base.subagent.team.adaptive.mode),
+          allow: { worker: adaptiveRouteList(isRecord(teamRaw.adaptive) && isRecord(teamRaw.adaptive.allow) ? teamRaw.adaptive.allow.worker : undefined) },
+        },
       },
       nudge: {
         models: Array.isArray(nudge.models) ? strArray(nudge.models) : base.subagent.nudge.models,

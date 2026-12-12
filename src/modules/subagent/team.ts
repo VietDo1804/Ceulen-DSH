@@ -6,15 +6,46 @@
  * no timers.
  */
 import { parseTodos, type TodoItem } from '../todoview/index.js'
-import { ASIDE, HEADED, changedWords, parseChanged, parseScope, type ScopeRule } from './scope.js'
+import { ASIDE, HEADED, changedWords, inScope, parseChanged, parseScope, type ScopeRule } from './scope.js'
 import type { TeamCopy } from './isolate.js'
 import { briefCriteria, parseAcceptance, type CriterionLine } from './acceptance.js'
+import { parseTuple } from './adaptive.js'
+import { runKey, type RunSample } from './routing-history.js'
 
 /**
  * What the lead decided about one run after its wave's checkpoint. `followed up`:
  * the same agent got a follow-up task (T3.f1) on this work.
  */
 export type Decision = 'accepted' | 'corrected' | 'taken over' | 'followed up'
+
+/** Adaptive-routing record of one run: which tuple started it, and the usage the run reported. */
+export interface TeamRouting {
+  /** `provider/model:effort` the child was started on. */
+  readonly route: string
+  readonly defaultRoute?: string
+  readonly mode: string
+  readonly reason: string
+  readonly eligible: boolean
+  readonly fresh: boolean
+  readonly routine: boolean
+  readonly preset?: string
+  readonly workspace?: string
+  readonly pinned?: boolean
+  readonly queueMs?: number
+  // Only a committed, explicit request header plus matching model response can verify a tuple.
+  actual?: string
+  verified?: boolean
+  mismatch?: boolean
+  failure?: 'timeout' | 'rate-limit' | 'transport' | 'error'
+  interrupted?: boolean
+  checkPassed?: boolean
+  reportedPass?: boolean
+  checkFailed?: boolean
+  scopeFailed?: boolean
+  partial?: boolean
+  durationMs?: number
+  usage?: { inputTokens?: number; outputTokens?: number; cacheReadTokens?: number }
+}
 
 /** What a child said about one run, read from its handoff report. */
 export interface TeamReport {
@@ -48,6 +79,8 @@ export interface TeamEntry {
   /** The brief and label of this run; an agent can have several. */
   brief?: TeamBrief
   label?: string
+  /** Adaptive-routing record of this run, when the harness chose or recorded its route. */
+  routing?: TeamRouting
   /** What the agent reported for this run, kept when its next task starts. */
   report?: TeamReport
 }
@@ -113,6 +146,7 @@ export interface TeamTask {
   readonly owner?: string
   readonly scope?: string
   readonly wave?: number
+  readonly routing?: 'routine'
 }
 
 export interface TeamBrief {
@@ -166,11 +200,15 @@ export interface TeamChild {
   stallTold?: boolean
   /** Times its history was compacted before a new task. */
   compactions: number
+  lastRoutingSeq?: number
+  /** The route tuple this child was last started on, when the harness recorded one. */
+  route?: string
   /** It works in a copy of the project of its own; its changes are merged in at each handoff. */
   copy?: TeamCopy
 }
 
 export interface TeamState {
+  failedStarts?: RunSample[]
   readonly leadId: string
   route?: string
   /** The lead's reasoning effort, when the host says. */
@@ -372,6 +410,64 @@ export const childState = (state: TeamState, childId: string): string => lastEnt
 export const advisedThisTurn = (state: TeamState): boolean => state.advisedAt !== undefined && state.turnAt !== undefined && state.advisedAt >= state.turnAt
 
 export const runningEntries = (state: TeamState): TeamEntry[] => state.waves.flatMap(wave => wave.entries.filter(entry => entry.state === 'running'))
+
+/** One fresh attempt per sample. Later corrections add active time, never another first pass. */
+export function routingSamples(state: TeamState): RunSample[] {
+  const out = [...(state.failedStarts ?? [])]
+  const chains = new Map<string, TeamEntry[]>()
+  const first = new Map<string, TeamEntry[]>()
+  for (const wave of state.waves) {
+    for (const entry of wave.entries) {
+      if (entry.kind === 'fix') chains.get(entry.childId)?.push(entry)
+      else {
+        const runs = [entry]
+        chains.set(entry.childId, runs)
+        if (entry.routing?.fresh) first.set(entry.childId, runs)
+      }
+    }
+  }
+  // An agent can have several briefs; only its first one can be a fresh run.
+  for (const runs of first.values()) {
+    const entry = runs[0]!
+    const r = entry.routing
+    if (!r?.fresh || !r.routine || !r.eligible || !r.workspace || !r.preset || !parseTuple(r.route) ||
+        (r.mode !== 'observe' && r.mode !== 'auto') || state.children.get(entry.childId)?.role !== 'worker') continue
+    const last = runs[runs.length - 1]!
+    if (entry.state === 'running' || entry.state === 'paused' || entry.routing?.interrupted || /cancel|interrupt|abort/i.test(entry.state)) continue
+    const failure = runs.find(run => run.routing?.failure)?.routing?.failure
+    const availabilityFail = failure !== undefined || runs.some(run => /^(?:error|timeout|rate[-_ ]?limit|transport|failed)$/i.test(run.state))
+    const qualityFail = runs.length > 1 || runs.some(run => {
+      const report = reportOf(state, run)
+      return run.decision === 'corrected' || run.decision === 'taken over' || report.status === 'partial' || report.status === 'blocked' ||
+        !!report.blocker || !!run.routing?.checkFailed || !!run.routing?.scopeFailed || report.acceptance?.some(line => line.verdict === 'fail')
+    })
+    const mismatch = runs.some(run => run.routing?.mismatch)
+    const verified = r.verified === true && r.actual === r.route && !mismatch
+    const attemptedFailure = !verified && (availabilityFail || (r.mode === 'auto' && !!r.defaultRoute && r.route !== r.defaultRoute && (mismatch || last.state === 'completed')))
+    if (!verified && !attemptedFailure) continue
+    const report = reportOf(state, last)
+    const accepted = verified && last.state === 'completed' && last.decision === 'accepted' && report.status === 'done' &&
+      !report.blocker && !last.routing?.scopeFailed && last.routing?.reportedPass === true && last.routing.checkPassed === true
+    const firstPass = accepted && !qualityFail && !availabilityFail && entry.kind === 'brief'
+    const timed = runs.every(run => run.routing?.verified && !run.routing.interrupted && run.routing.durationMs !== undefined && run.routing.durationMs > 0)
+    const activeMs = timed ? runs.reduce((total, run) => total + run.routing!.durationMs!, 0) : undefined
+    const tokens = (key: 'inputTokens' | 'outputTokens' | 'cacheReadTokens'): number | undefined => {
+      const counts = runs.flatMap(run => run.routing?.usage?.[key] ?? [])
+      return counts.length ? counts.reduce((sum, n) => sum + n, 0) : undefined
+    }
+    out.push({
+      run: runKey(state.leadId, entry.childId, entry.startedAt), workspace: r.workspace, preset: r.preset, role: 'worker',
+      route: r.route, fresh: true, routine: true, startedAt: entry.startedAt, verified, pinned: r.pinned === true,
+      queueMs: r.queueMs, activeMs, durationMs: accepted ? activeMs : undefined, accepted,
+      evaluated: firstPass || qualityFail || availabilityFail || attemptedFailure,
+      ...(firstPass ? { firstPass } : {}), qualityFail, availabilityFail: availabilityFail || attemptedFailure,
+      attemptedFailure, failure: mismatch ? 'mismatch' : failure,
+      inputTokens: tokens('inputTokens'), outputTokens: tokens('outputTokens'), cacheReadTokens: tokens('cacheReadTokens'),
+      partial: runs.some(run => run.routing?.partial || !run.routing?.usage),
+    })
+  }
+  return out
+}
 
 /** What the agent said about this run: its own snapshot once the agent has moved on, else the agent's current report. */
 export function reportOf(state: TeamState, entry: TeamEntry): TeamReport {
@@ -628,17 +724,19 @@ export class TeamStore {
   }
 
   /** A new child joins the open wave. `ended` is set when it stopped before its id came back. */
-  dispatch(leadId: string, childId: string, role: string, label: string, task: string, now: number, ended?: string, extra: { name?: string; copy?: TeamCopy } = {}): void {
+  dispatch(leadId: string, childId: string, role: string, label: string, task: string, now: number, ended?: string, extra: { name?: string; copy?: TeamCopy; routing?: TeamRouting } = {}): void {
     const state = this.leads.get(leadId)
     if (state === undefined) return
     const scopeRule = parseScope(task)
     state.children.set(childId, {
       id: childId, role, label, brief: parseBrief(task), tasks: 1, corrections: 0, calls: 0, compactions: 0, activeAt: now,
       ...(extra.name === undefined ? {} : { name: extra.name }),
+      ...(extra.routing === undefined ? {} : { route: extra.routing.route }),
       ...(scopeRule === undefined ? {} : { scopeRule }), ...(extra.copy === undefined ? {} : { copy: extra.copy }),
     })
     this.owners.set(childId, state)
-    this.enter(state, childId, 'brief', now)
+    const entry = this.enter(state, childId, 'brief', now)
+    if (extra.routing !== undefined) entry.routing = { ...extra.routing }
     if (ended !== undefined) this.settle(childId, ended, now)
     else this.emit()
   }
@@ -677,7 +775,16 @@ export class TeamStore {
     delete child.checks
     delete child.looked
     delete child.acceptance
-    this.enter(state, childId, 'brief', now, true)
+    const entry = this.enter(state, childId, 'brief', now, true)
+    // A reused agent keeps its route and context: its run is evidence of the agent, never of a fresh route.
+    entry.routing = {
+      route: child.route ?? '', defaultRoute: last?.routing?.defaultRoute, preset: last?.routing?.preset,
+      mode: 'reuse',
+      reason: 'reused agent keeps its route',
+      eligible: false,
+      fresh: false,
+      routine: false,
+    }
     this.emit()
     return true
   }
@@ -720,6 +827,8 @@ export class TeamStore {
     }
     // The run that starts now writes its own report: the last one's CHANGED list is not this wave's.
     if (child !== undefined) {
+      child.status = undefined
+      child.blocker = undefined
       delete child.changed
       delete child.changedWords
       delete child.checks
@@ -730,7 +839,13 @@ export class TeamStore {
       child.stallTold = false
       child.activeAt = now
     }
-    this.enter(state, childId, 'fix', now)
+    const previous = lastEntry(state, childId)?.routing
+    const fix = this.enter(state, childId, 'fix', now, previous?.eligible === true)
+    if (previous) fix.routing = {
+      route: previous.route, preset: previous.preset, workspace: previous.workspace, defaultRoute: previous.defaultRoute,
+      mode: previous.mode, eligible: previous.eligible, fresh: false, routine: false, reason: 'correction keeps the existing route',
+      actual: previous.actual,
+    }
     this.emit()
     return true
   }
@@ -742,6 +857,7 @@ export class TeamStore {
     entry.state = stop
     entry.endedAt = now
     entry.report = reportOf(state, { ...entry, report: undefined })
+    if (entry.routing !== undefined && now >= entry.startedAt) entry.routing.durationMs = now - entry.startedAt
     // The run is over: whatever was on its way to the agent was taken in, or no longer matters.
     for (const message of state.messages) if (message.childId === childId && message.state !== 'acted') message.state = 'acted'
     this.emit()
@@ -753,6 +869,7 @@ export class TeamStore {
     const state = this.owners.get(childId)
     const entry = state === undefined ? undefined : lastEntry(state, childId)
     if (state === undefined || entry === undefined || entry.state !== 'running') return false
+    if (entry.routing) entry.routing.interrupted = true
     entry.state = 'paused'
     entry.endedAt = now
     entry.report = reportOf(state, { ...entry, report: undefined })
@@ -919,6 +1036,18 @@ export class TeamStore {
       child.changedWords = parseChanged(text) === undefined ? changed : changedWords(text)
     }
     if (CHECKS.test(text)) child.checks = true
+    const state = this.owners.get(childId)!
+    const routing = lastEntry(state, childId)?.routing
+    if (routing?.eligible) {
+      const checks = text.split('\n').filter(line => CHECKS.test(line)).join(' ')
+      if (status || checks) {
+        const negative = NOT_DONE.test(text) || /\b(?:not reviewed|not passed|pending|unknown|incomplete|not tested)\b/i.test(checks)
+        const failed = /\b(?:fail(?:ed|ure)?|exit(?: code)?[:= ]+[1-9]\d*)\b/i.test(checks)
+        routing.reportedPass = status === 'done' && !blocker && !negative && !failed && /\b(?:pass(?:ed)?|exit(?: code)?[:= ]+0)\b/i.test(checks)
+        if (!negative && failed) routing.checkFailed = true
+      }
+      if (child.scopeRule && changed?.some(path => !inScope(path, child.scopeRule!))) routing.scopeFailed = true
+    }
     if (lookedAtPage(text)) child.looked = true
     // Only a tester's verdicts count: a worker's `A1: pass` is the builder's own word.
     const verdicts = child.role === 'tester' ? parseAcceptance(text) : []
@@ -930,13 +1059,26 @@ export class TeamStore {
   }
 
   /** The agent's session showed life: a request, a tool call, a message. Silent: the panel has its own clock. */
-  activity(childId: string, now: number, usage: { context?: number; contextWindow?: number; toolCall?: boolean } = {}): TeamChild | undefined {
-    const child = this.owners.get(childId)?.children.get(childId)
+  activity(childId: string, now: number, usage: { context?: number; contextWindow?: number; toolCall?: boolean; inputTokens?: number; outputTokens?: number; cacheReadTokens?: number } = {}): TeamChild | undefined {
+    const state = this.owners.get(childId)
+    const child = state?.children.get(childId)
     if (child === undefined) return undefined
     child.activeAt = now
     if (usage.context !== undefined) child.context = usage.context
     if (usage.contextWindow !== undefined) child.contextWindow = usage.contextWindow
     if (usage.toolCall === true) child.calls += 1
+    // Token usage belongs to the run on the ledger, so a later route comparison reads the same run.
+    const hasTokens = usage.inputTokens !== undefined || usage.outputTokens !== undefined || usage.cacheReadTokens !== undefined
+    if (hasTokens && state !== undefined) {
+      const entry = lastEntry(state, childId)
+      if (entry !== undefined && entry.routing !== undefined) {
+        entry.routing.usage ??= {}
+        const into = entry.routing.usage
+        if (usage.inputTokens !== undefined) into.inputTokens = (into.inputTokens ?? 0) + usage.inputTokens
+        if (usage.outputTokens !== undefined) into.outputTokens = (into.outputTokens ?? 0) + usage.outputTokens
+        if (usage.cacheReadTokens !== undefined) into.cacheReadTokens = (into.cacheReadTokens ?? 0) + usage.cacheReadTokens
+      }
+    }
     return child
   }
 
