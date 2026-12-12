@@ -12,6 +12,14 @@ turn off.
 
 [All versions](#changelog) · [release pages](https://github.com/VietDo1804/Ceulen-DSH/releases)
 
+### 0.2.28 — 12 Dec 2026
+
+| | |
+|---|---|
+| **More focused delegation** | In `/orchestrator`, a DeepSeek V4.1 Flash worker needs one task, exact files, expected results and behavior to preserve. A Muse Ember scout gets a short question and the evidence to return. [Orchestrator mode](#orchestrator-mode) |
+| **Optional adaptive routing** | The lead can compare verified results for routine worker tasks in the same workspace. Routing stays off by default. [Orchestrator mode](#orchestrator-mode) |
+| **Model-specific instructions** | Choose up to five models for the full steering instructions in `/ceulen-config`. Rules marked `when-model: tuned` follow that selection. |
+
 ### 0.2.27 — 10 Dec 2026
 
 | | |
@@ -169,7 +177,7 @@ in the TUI app, so the bundle applies its [TUI patches](#tui-patches) to the
 installed `dsh-tui` and a notice asks for one restart. After that restart a new
 install runs in the `thread` UI style; `/theme style` changes it.
 
-To pin a published release, name it: `ceulen-dsh@0.2.27`, for example.
+To pin a published release, name it: `ceulen-dsh@0.2.28`, for example.
 
 ### Install a release tarball
 
@@ -179,7 +187,7 @@ then:
 
 ```sh
 npm install -g @deepseek-ai/dsh@0.2.2-rc.5
-dsh plugin --profile tui add @deepseek-harness-tui/dsh-tui@0.20.2 file:/absolute/path/to/ceulen-dsh-0.2.27.tgz
+dsh plugin --profile tui add @deepseek-harness-tui/dsh-tui@0.20.2 file:/absolute/path/to/ceulen-dsh-0.2.28.tgz
 dsh --profile tui
 ```
 
@@ -204,7 +212,7 @@ dsh --profile tui
 
 The installer creates the profile under `${DSH_HOME:-$HOME/.dsh}/profiles/tui`
 and does not replace an existing profile's settings. To share the build, send
-the generated tarball (`release/ceulen-dsh-0.2.27.tgz` for this version); the
+the generated tarball (`release/ceulen-dsh-0.2.28.tgz` for this version); the
 other machine needs no clone and no build.
 
 ### Develop from a checkout
@@ -235,7 +243,7 @@ not hot-reload.
 /ceulen doctor   # compatibility and optional-backend diagnostics
 ```
 
-`/ceulen` shows the release line (`ceulen-dsh 0.2.27 (stable)`), the pinned
+`/ceulen` shows the release line (`ceulen-dsh 0.2.28 (stable)`), the pinned
 Ceulen version, and which modules are mounted. The bundle composes 35 rows.
 
 ### Update
@@ -254,7 +262,7 @@ Once the target version is published on npm, install it from a terminal by
 writing out the version:
 
 ```sh
-dsh plugin --profile tui add ceulen-dsh@0.2.27
+dsh plugin --profile tui add ceulen-dsh@0.2.28
 ```
 
 `/ceulen upgrade` prints that line with your profile and the current version.
@@ -268,7 +276,7 @@ and `--apply` says so instead of changing where the bundle comes from.
 
 ### Release line
 
-`package.json` carries this bundle's own version (`0.2.27`) plus
+`package.json` carries this bundle's own version (`0.2.28`) plus
 `release: { line: "stable", distTag: "stable" }`. The upstream Ceulen version it
 tracks lives in `upstream.lock.json` (`0.31.0`). The update check follows the
 `stable` npm dist-tag only, and reports `unknown` when that tag is missing
@@ -2017,6 +2025,24 @@ For the stock behaviour, add this to your profile's `cordis.patch.yml`:
 
 Each version has a tarball and checksums on its
 [release page](https://github.com/VietDo1804/Ceulen-DSH/releases), where one exists.
+
+### 0.2.28 — 12 Dec 2026
+
+- **Flash worker briefs.** A native `deepseek-v4.1-flash` worker in
+  `/orchestrator` gets one approved task or follow-up, with `Expected` and
+  `Preserve` alongside `Goal`, `Scope` and `Acceptance`. The harness checks
+  the brief before dispatch. Three self-checks guide the worker from the
+  smallest change to the final test. Fenced examples no longer supply a
+  task's scope or owner.
+- **Ember scouts.** The lead asks `muse-ember-1.1-free` for a focused lookup
+  with file and line evidence, without implementation checkpoints.
+- **Adaptive routing (off by default).** `observe` records what the selector
+  would choose. `auto` can switch a fresh worker on a routine task only with
+  enough verified evidence for an allowlisted route. Reused workers and
+  follow-ups keep their routes. [Orchestrator mode](#orchestrator-mode)
+- **Steering.** Models outside the tuned list receive shorter instructions.
+  Rules can follow the list with `when-model: tuned`. Disabled modules no
+  longer advertise their skills.
 
 ### 0.2.27 — 10 Dec 2026
 
